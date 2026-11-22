@@ -27,6 +27,7 @@
   margin: 0;
   background: linear-gradient(to right, #a78bfa, #ec4899);
   -webkit-background-clip: text;
+  background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 

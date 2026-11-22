@@ -1,0 +1,46 @@
+# Dependencies and build folders
+node_modules/
+.expo/
+dist/
+web-build/
+.next/
+out/
+
+# Backup and temporary scripts in mansa-mobile
+App_checkpoint*.js
+App_final*.js
+App_flatlist_*.js
+add_*.js
+apply_*.js
+build_*.js
+check_*.js
+do_replace.js
+filter_deleted.js
+fix_*.js
+force_replace_*.js
+hide_header.js
+inject_*.js
+master_fix.js
+pagination_step*.js
+refactor_*.js
+remove_*.js
+replace_*.js
+restore_*.js
+update_*.js
+*.diff
+*.txt
+recovery.txt
+AGENTS.md
+CLAUDE.md
+LICENSE
+
+# Git & editors
+.git/
+.gitignore
+.claude/
+.vscode/
+.idea/
+
+# Environment
+.env*.local
+

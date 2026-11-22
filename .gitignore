@@ -45,3 +45,5 @@ scratch/
 # Local Netlify folder
 .netlify
 public/*-v*.apk
+.vscode/
+

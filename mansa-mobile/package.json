@@ -24,7 +24,10 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "update": "eas update --auto",
+    "build:apk": "eas build -p android --profile preview",
+    "build:local": "eas build -p android --profile preview --local"
   },
   "private": true
 }

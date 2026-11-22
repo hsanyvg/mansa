@@ -78,11 +78,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
         const mappingRef = doc(db, 'employee_mappings', user.uid);
         const mappingSnap = await getDoc(mappingRef);
         if (mappingSnap.exists()) {
-          if (!isMobile) {
-            setErrorMsg('هذا الحساب مخصص لتسجيل الدخول من تطبيق الجوال فقط.');
-            await signOut(auth);
-            setUser(null);
-          }
+          // Employee mapped successfully - allow login on web and mobile
         }
       } catch(err) {}
     };

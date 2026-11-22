@@ -18,7 +18,7 @@ export default function OrdersListPage() {
   const [orders, setOrders] = useState<any[]>([]);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [showCompanyModal, setShowCompanyModal] = useState(false);
-  const [printModalState, setPrintModalState] = useState({ show: false, size: '100x150' });
+  const [printModalState, setPrintModalState] = useState<{ show: boolean; size: string; template?: 'spire' | 'default' }>({ show: false, size: '100x100', template: 'spire' });
   const [printStoreNameMode, setPrintStoreNameMode] = useState<'auto' | 'custom'>('auto');
   const [customPrintStoreName, setCustomPrintStoreName] = useState<string>('');
 
@@ -28,15 +28,19 @@ export default function OrdersListPage() {
       if (savedMode) setPrintStoreNameMode(savedMode);
       const savedName = localStorage.getItem('default_waybill_store_name');
       if (savedName) setCustomPrintStoreName(savedName);
-    } catch (_) {}
+    } catch (_) { }
   }, []);
   const [dateFilter, setDateFilter] = useState('الكل'); // Modified to show All conceptually first
   const [showArchivedInFilter, setShowArchivedInFilter] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
-  
+
   const [isSendingToDelivery, setIsSendingToDelivery] = useState(false);
   const currentUserId = 'default_tenant';
   const [isAdmin, setIsAdmin] = useState(true);
+
+  const PRIMARY_STORE_UID = 'guAXkcygceeBkpwtFdf1n8O3dRX2';
+  const [storeUid, setStoreUid] = useState<string>(PRIMARY_STORE_UID);
+  const activeUid = storeUid || PRIMARY_STORE_UID;
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -44,20 +48,31 @@ export default function OrdersListPage() {
         try {
           const mappingRef = doc(db, 'employee_mappings', user.uid);
           const snap = await getDoc(mappingRef);
-          setIsAdmin(!snap.exists());
+          if (snap.exists() && snap.data()?.adminUid) {
+            setStoreUid(snap.data().adminUid);
+            setIsAdmin(false);
+          } else if (!user.isAnonymous) {
+            setStoreUid(user.uid);
+            setIsAdmin(true);
+          } else {
+            setStoreUid(PRIMARY_STORE_UID);
+            setIsAdmin(true);
+          }
         } catch (e) {
+          setStoreUid(PRIMARY_STORE_UID);
           setIsAdmin(false);
         }
       } else {
+        setStoreUid(PRIMARY_STORE_UID);
         setIsAdmin(false);
       }
     });
     return () => unsubscribe();
   }, []);
-  
+
   // Custom Modals
   const [notificationModal, setNotificationModal] = useState({ show: false, message: '' });
-  
+
   // Details Modal State
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
   const [orderLogs, setOrderLogs] = useState<any[]>([]);
@@ -91,7 +106,7 @@ export default function OrdersListPage() {
     const logs = [...(fetchedLogs || [])];
 
     // 1. Order Creation Event
-    const hasCreationLog = logs.some(l => 
+    const hasCreationLog = logs.some(l =>
       (l.action && (l.action.includes('إنشاء') || l.action.includes('تثبيت'))) ||
       (l.details && (l.details.includes('إنشاء') || l.details.includes('تثبيت')))
     );
@@ -102,7 +117,7 @@ export default function OrdersListPage() {
       logs.push({
         id: 'synthetic-creation',
         action: 'إنشاء الطلب',
-        details: isFromMobile 
+        details: isFromMobile
           ? `تم إنشاء وتثبيت الطلب من تطبيق الهاتف برقم #${order.orderNumber || order.receiptNumber || order.id?.slice(0, 6)}`
           : `تم إنشاء وتثبيت الطلب في المنصة برقم #${order.orderNumber || order.receiptNumber || order.id?.slice(0, 6)}`,
         employeeName: creator,
@@ -112,7 +127,7 @@ export default function OrdersListPage() {
     }
 
     // 2. Price Adjustment Event (Discrepancy / Treasury / Manual)
-    const hasPriceLog = logs.some(l => 
+    const hasPriceLog = logs.some(l =>
       (l.action && (l.action.includes('تعديل سعر') || l.action.includes('تعديل السعر'))) ||
       (l.details && (l.details.includes('المبلغ الصافي') || l.details.includes('السعر القديم') || l.details.includes('تعديل السعر')))
     );
@@ -130,7 +145,7 @@ export default function OrdersListPage() {
     }
 
     // 3. Treasury Settlement Event
-    const hasSettlementLog = logs.some(l => 
+    const hasSettlementLog = logs.some(l =>
       (l.action && (l.action.includes('تسوية') || l.action.includes('توريد') || l.action.includes('الخزينة'))) ||
       (l.details && (l.details.includes('تسوية') || l.details.includes('الخزينة')))
     );
@@ -146,7 +161,7 @@ export default function OrdersListPage() {
     }
 
     // 4. Shipping Company Status / Note Event (if present and not logged)
-    const hasDeliveryLog = logs.some(l => 
+    const hasDeliveryLog = logs.some(l =>
       (l.action && (l.action.includes('شركة') || l.action.includes('تلقائي') || l.action.includes('مزامنة'))) ||
       (l.employeeName && (l.employeeName.includes('البرق') || l.employeeName.includes('جيني') || l.employeeName.includes('شركة')))
     );
@@ -177,10 +192,10 @@ export default function OrdersListPage() {
   useEffect(() => {
     if (selectedOrder) {
       setIsFetchingLogs(true);
-      const uid = auth.currentUser?.uid || 'anonymous';
+      const uid = activeUid;
       const logsRef = collection(db, 'users', uid, 'orders', selectedOrder.id, 'logs');
       const q = query(logsRef, orderBy('timestamp', 'desc'));
-      
+
       const unsub = onSnapshot(q, (snapshot) => {
         const fetchedLogs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         const completeLogs = buildCompleteOrderLogs(fetchedLogs, selectedOrder);
@@ -214,7 +229,7 @@ export default function OrdersListPage() {
   };
 
   const addLogToBatch = (batch: any, orderId: string, actionType: string, details: string) => {
-    const uid = auth.currentUser?.uid || 'anonymous';
+    const uid = activeUid;
     const logsRef = collection(db, 'users', uid, 'orders', orderId, 'logs');
     batch.set(doc(logsRef), {
       action: actionType,
@@ -223,7 +238,7 @@ export default function OrdersListPage() {
       timestamp: serverTimestamp()
     });
   };
-  
+
   // Edit Modal State
   const [editingOrder, setEditingOrder] = useState<any | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -233,17 +248,17 @@ export default function OrdersListPage() {
   const [categoriesDb, setCategoriesDb] = useState<any[]>([]);
   const [pagesDb, setPagesDb] = useState<any[]>([]);
   const [shippingCompanies, setShippingCompanies] = useState<any[]>([]);
-  
+
   const [searchQueryEdit, setSearchQueryEdit] = useState('');
   const [showProductDropdownEdit, setShowProductDropdownEdit] = useState(false);
   const [orderToDelete, setOrderToDelete] = useState<any | null>(null);
-  const [activeTab, setActiveTab] = useState('all'); 
+  const [activeTab, setActiveTab] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState('all');
   const [isolatedOrderIds, setIsolatedOrderIds] = useState<string[]>([]);
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
   const [isBarcodeMode, setIsBarcodeMode] = useState(false);
   const [showReturnReceiptModal, setShowReturnReceiptModal] = useState(false);
-  
+
   // Category / Page / Product Filter States
   const [filterByProduct, setFilterByProduct] = useState<string[]>([]);
   const [filterByPage, setFilterByPage] = useState<string[]>([]);
@@ -252,7 +267,7 @@ export default function OrdersListPage() {
   const [productSearchTerm, setProductSearchTerm] = useState("");
   const [filterByMainCat, setFilterByMainCat] = useState<string[]>([]);
   const [filterBySubCat, setFilterBySubCat] = useState<string[]>([]);
-const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null);
+  const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null);
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [showReturnsModal, setShowReturnsModal] = useState(false);
   const [returnsScannerInput, setReturnsScannerInput] = useState('');
@@ -263,7 +278,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   const [showSingleReceiveModal, setShowSingleReceiveModal] = useState(false);
   const [singleReceiveOrderId, setSingleReceiveOrderId] = useState<string | null>(null);
   const [singleReceiveEmployee, setSingleReceiveEmployee] = useState('');
-  
+
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(25);
@@ -300,6 +315,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     governorate: true,
     phone: true,
     phone2: true,
+    quantity: true,
     totalAmount: true,
     deliveryCost: true,
     netAmount: true,
@@ -321,7 +337,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     if (saved) {
       try {
         setVisibleColumns({ ...defaultVisibleColumns, ...JSON.parse(saved) });
-      } catch (e) {}
+      } catch (e) { }
     }
   }, []);
 
@@ -333,6 +349,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     governorate: 120,
     phone: 130,
     phone2: 130,
+    quantity: 80,
     totalAmount: 130,
     deliveryCost: 130,
     netAmount: 130,
@@ -355,7 +372,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     if (saved) {
       try {
         setColumnWidths({ ...defaultColumnWidths, ...JSON.parse(saved) });
-      } catch (e) {}
+      } catch (e) { }
     }
   }, []);
 
@@ -377,10 +394,10 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
     const handleMouseUp = (e: MouseEvent) => {
       if (resizingCol) {
-        const diff = startX - e.clientX; 
+        const diff = startX - e.clientX;
         let newWidth = startWidth + diff;
         if (newWidth < 40) newWidth = 40; // minimum width
-        
+
         setColumnWidths(prev => {
           const next = {
             ...prev,
@@ -463,7 +480,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   // Column Filters State
   const [columnFilters, setColumnFilters] = useState({
-    id: '', customerName: '', governorate: '', phone: '', phone2: '', totalAmount: '',
+    id: '', customerName: '', governorate: '', phone: '', phone2: '', quantity: '', totalAmount: '',
     deliveryCost: '', netAmount: '', notes: '', status: '', addDate: '',
     addTime: '', employeeName: '', bookingEmployeeName: '', shippingCompany: ''
   });
@@ -472,8 +489,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     const saved = localStorage.getItem('orders_column_filters');
     if (saved) {
       try {
-        setColumnFilters(JSON.parse(saved));
-      } catch (e) {}
+        setColumnFilters(prev => ({ ...prev, ...JSON.parse(saved) }));
+      } catch (e) { }
     }
   }, []);
 
@@ -541,7 +558,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             : 0;
 
     const isAdjusted = Boolean(
-      order.priceAdjusted || 
+      order.priceAdjusted ||
       (order.originalTotalAmount && order.originalTotalAmount !== orderNet) ||
       (order.is_settled && order.paidAmount && order.paidAmount > 0 && order.paidAmount !== orderNet)
     );
@@ -575,15 +592,15 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   useEffect(() => {
     // A simple query, assuming orders might not all have dates, we just order by client-side or we can order by date desc.
     // Ensure you have an index if using orderBy('date', 'desc'). For now, we fetch all and sort client-side.
-    const activeUid = (auth.currentUser && !auth.currentUser.isAnonymous) ? auth.currentUser.uid : 'guAXkcygceeBkpwtFdf1n8O3dRX2';
+    const activeUid = storeUid || PRIMARY_STORE_UID;
     const q = process.env.NEXT_PUBLIC_REQUIRE_INDEX ? query(collection(db, 'users', activeUid, 'orders'), orderBy('date', 'desc')) : collection(db, 'users', activeUid, 'orders');
-    
+
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const dbOrders: any[] = snapshot.docs.map(doc => {
         const data = doc.data();
         let addDate = '---';
         let addTime = '---';
-        
+
         if (data.date) {
           const dateObj = data.date instanceof Timestamp ? data.date.toDate() : new Date(data.date);
           addDate = dateObj.toLocaleDateString('en-GB'); // DD/MM/YYYY
@@ -627,9 +644,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
       // Simple client-side sort if DB fetch was unordered
       dbOrders.sort((a, b) => {
-         const tA = a.date instanceof Timestamp ? a.date.toMillis() : 0;
-         const tB = b.date instanceof Timestamp ? b.date.toMillis() : 0;
-         return tB - tA;
+        const tA = a.date instanceof Timestamp ? a.date.toMillis() : 0;
+        const tB = b.date instanceof Timestamp ? b.date.toMillis() : 0;
+        return tB - tA;
       });
 
       const validOrders = dbOrders.filter(o => o.isDeleted !== true);
@@ -641,7 +658,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   // Fetch products from Firestore
   useEffect(() => {
-    const activeUid = (auth.currentUser && !auth.currentUser.isAnonymous) ? auth.currentUser.uid : 'guAXkcygceeBkpwtFdf1n8O3dRX2';
+    const activeUid = storeUid || PRIMARY_STORE_UID;
     const unsub = onSnapshot(collection(db, 'users', activeUid, 'products'), (snapshot) => {
       const pData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setBaseProducts(pData);
@@ -651,7 +668,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   // Fetch composite products
   useEffect(() => {
-    const activeUid = (auth.currentUser && !auth.currentUser.isAnonymous) ? auth.currentUser.uid : 'guAXkcygceeBkpwtFdf1n8O3dRX2';
+    const activeUid = storeUid || PRIMARY_STORE_UID;
     const unsub = onSnapshot(collection(db, 'users', activeUid, 'composite_products'), (snapshot) => {
       const cData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setCompositeProductsData(cData);
@@ -661,7 +678,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   // Fetch categories
   useEffect(() => {
-    const activeUid = (auth.currentUser && !auth.currentUser.isAnonymous) ? auth.currentUser.uid : 'guAXkcygceeBkpwtFdf1n8O3dRX2';
+    const activeUid = storeUid || PRIMARY_STORE_UID;
     const unsub = onSnapshot(collection(db, 'users', activeUid, 'categories'), (snapshot) => {
       setCategoriesDb(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     });
@@ -670,7 +687,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   // Fetch pages_stores
   useEffect(() => {
-    const activeUid = (auth.currentUser && !auth.currentUser.isAnonymous) ? auth.currentUser.uid : 'guAXkcygceeBkpwtFdf1n8O3dRX2';
+    const activeUid = storeUid || PRIMARY_STORE_UID;
     const unsub = onSnapshot(collection(db, 'users', activeUid, 'pages_stores'), (snapshot) => {
       setPagesDb(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     });
@@ -679,14 +696,14 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   const products = React.useMemo(() => {
     const merged = [...baseProducts];
-    
+
     compositeProductsData.forEach(cp => {
       let minBundles = Infinity;
       if (cp.composition && cp.composition.length > 0) {
         for (const comp of cp.composition) {
           const prod = baseProducts.find(p => p.id === comp.itemId);
           if (!prod) { minBundles = 0; break; }
-          
+
           let totalStock = 0;
           if (prod.stock) {
             for (const storeId in prod.stock) {
@@ -711,13 +728,13 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         composition: cp.composition || []
       });
     });
-    
+
     return merged;
   }, [baseProducts, compositeProductsData]);
 
   // Fetch Returns Batches Archive
   useEffect(() => {
-    const q = query(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'return_batches'), orderBy('timestamp', 'desc'), limit(100));
+    const q = query(collection(db, 'users', activeUid, 'return_batches'), orderBy('timestamp', 'desc'), limit(100));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const docs = snapshot.docs.map(doc => {
         const data = doc.data();
@@ -735,7 +752,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   // Fetch Employees List for Returns Documentation
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'employees'), (snap) => {
+    const unsub = onSnapshot(collection(db, 'users', activeUid, 'employees'), (snap) => {
       const names = snap.docs.map(d => d.data().name).filter(Boolean);
       setEmployeesList(names);
     });
@@ -743,7 +760,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   }, []);
 
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'shipping_companies'), (snap) => {
+    const unsub = onSnapshot(collection(db, 'users', activeUid, 'shipping_companies'), (snap) => {
       const companies = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setShippingCompanies(companies);
     });
@@ -753,10 +770,10 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   // Barcode Scanner Logic for scanners without Enter key
   useEffect(() => {
     if (!isBarcodeMode || !globalSearch) return;
-    
+
     const terms = globalSearch.split(',').map(t => t.trim().toLowerCase());
     const lastTerm = terms[terms.length - 1];
-    
+
     if (lastTerm && lastTerm.length >= 4) {
       const stripZero = (s: string) => s.replace(/^0+/, '');
       const sLast = stripZero(lastTerm);
@@ -766,13 +783,13 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         const oNumStr = String(o.orderNumber || '').toLowerCase();
         return stripZero(oIdStr) === sLast || stripZero(oIdShortStr) === sLast || (oNumStr && stripZero(oNumStr) === sLast);
       });
-      
+
       if (found) {
         setSelectedOrderIds(prev => {
           if (!prev.includes(found.id)) return [...prev, found.id];
           return prev;
         });
-        
+
         // Auto-append comma for the next scan!
         if (!globalSearch.endsWith(', ')) {
           setGlobalSearch(prev => prev + ', ');
@@ -789,7 +806,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       // If we are in barcode mode, we want to capture the input
       // However, we should be careful not to break normal typing if the user is intentionally typing in the search box
       // Barcode scanners usually type very fast.
-      
+
       if (e.key === 'Enter') {
         const scanned = barcodeBufferRef.current.trim();
         if (scanned) {
@@ -810,10 +827,10 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     const stripZero = (s: string) => s.replace(/^0+/, '');
     const sScanned = stripZero(scanned.toLowerCase());
     const found = orders.find(o => {
-        const oIdStr = o.id.toLowerCase();
-        const oIdShortStr = o.id.slice(-6).toLowerCase();
-        const oNumStr = String(o.orderNumber || '').toLowerCase();
-        return stripZero(oIdStr) === sScanned || stripZero(oIdShortStr) === sScanned || (oNumStr && stripZero(oNumStr) === sScanned);
+      const oIdStr = o.id.toLowerCase();
+      const oIdShortStr = o.id.slice(-6).toLowerCase();
+      const oNumStr = String(o.orderNumber || '').toLowerCase();
+      return stripZero(oIdStr) === sScanned || stripZero(oIdShortStr) === sScanned || (oNumStr && stripZero(oNumStr) === sScanned);
     });
 
     if (found) {
@@ -823,12 +840,12 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         if (terms.includes(scanned.toLowerCase())) return prev;
         return `${prev}, ${scanned}`;
       });
-      
+
       setSelectedOrderIds(prev => {
         if (!prev.includes(found.id)) return [...prev, found.id];
         return prev;
       });
-      
+
       // If we are in the returns tab, maybe give visual feedback or show the quick confirm
       if (activeTab === 'returned') {
         setNotificationModal({ show: true, message: `✅ تم العثور على الطلب #${found.id.slice(-6).toUpperCase()}` });
@@ -840,8 +857,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
 
   const toggleOrderSelection = (id: string) => {
-    setSelectedOrderIds(prev => 
-      prev.includes(id) 
+    setSelectedOrderIds(prev =>
+      prev.includes(id)
         ? prev.filter(orderId => orderId !== id)
         : [...prev, id]
     );
@@ -849,7 +866,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   const handleBulkSelectSubmit = () => {
     if (!bulkSelectText.trim()) return;
-    
+
     const searchIds = bulkSelectText
       .split(/[\n,\s]+/)
       .map(id => id.trim().toLowerCase())
@@ -863,14 +880,14 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       const orderIdShortStr = String(order.id.slice(-6)).toLowerCase();
       return searchIds.some(searchId => {
         const sId = searchId.replace(/^0+/, '');
-        return orderIdStr.replace(/^0+/, '').includes(sId) || 
-        orderIdShortStr.replace(/^0+/, '') === sId ||
-        (orderNumberStr && orderNumberStr.replace(/^0+/, '').includes(sId))
+        return orderIdStr.replace(/^0+/, '').includes(sId) ||
+          orderIdShortStr.replace(/^0+/, '') === sId ||
+          (orderNumberStr && orderNumberStr.replace(/^0+/, '').includes(sId))
       });
     });
 
     const matchedIds = matchedOrders.map(o => o.id);
-    
+
     if (matchedIds.length > 0) {
       setSelectedOrderIds(prev => {
         const newSet = new Set([...prev, ...matchedIds]);
@@ -880,14 +897,14 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     } else {
       setNotificationModal({ show: true, message: `❌ لم يتم العثور على أي طلب يطابق الأرقام المدخلة.` });
     }
-    
+
     setShowBulkSelectModal(false);
     setBulkSelectText('');
   };
 
   const handleBulkSelectInverse = () => {
     if (!bulkSelectText.trim()) return;
-    
+
     const searchIds = bulkSelectText
       .split(/[\n,\s]+/)
       .map(id => id.trim().toLowerCase())
@@ -908,13 +925,13 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
         return searchIds.some(searchId => {
           const sId = searchId.replace(/^0+/, '');
-          return orderIdStr.replace(/^0+/, '').includes(sId) || 
-          orderIdShortStr.replace(/^0+/, '') === sId ||
-          (orderNumberStr && orderNumberStr.replace(/^0+/, '').includes(sId)) ||
-          (shipmentIdStr && shipmentIdStr.replace(/^0+/, '').includes(sId)) ||
-          (jenniShipmentIdStr && jenniShipmentIdStr.replace(/^0+/, '').includes(sId)) ||
-          (shipmentNumberStr && shipmentNumberStr.replace(/^0+/, '').includes(sId)) ||
-          (phoneStr && phoneStr.replace(/^0+/, '').includes(sId))
+          return orderIdStr.replace(/^0+/, '').includes(sId) ||
+            orderIdShortStr.replace(/^0+/, '') === sId ||
+            (orderNumberStr && orderNumberStr.replace(/^0+/, '').includes(sId)) ||
+            (shipmentIdStr && shipmentIdStr.replace(/^0+/, '').includes(sId)) ||
+            (jenniShipmentIdStr && jenniShipmentIdStr.replace(/^0+/, '').includes(sId)) ||
+            (shipmentNumberStr && shipmentNumberStr.replace(/^0+/, '').includes(sId)) ||
+            (phoneStr && phoneStr.replace(/^0+/, '').includes(sId))
         });
       }).map(o => o.id)
     );
@@ -923,21 +940,21 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     const unmatchedIds = filteredOrders
       .filter(order => !matchedIdsSet.has(order.id))
       .map(o => o.id);
-    
+
     if (unmatchedIds.length > 0) {
       setSelectedOrderIds(unmatchedIds);
       setNotificationModal({ show: true, message: `✅ تم العثور على وتحديد ${unmatchedIds.length} طلب غير مطابق للقائمة (من الطلبات المعروضة).` });
     } else {
       setNotificationModal({ show: true, message: `❌ جميع الطلبات المعروضة مطابقة للقائمة.` });
     }
-    
+
     setShowBulkSelectModal(false);
     setBulkSelectText('');
   };
 
   const handleBulkSelectAndShow = () => {
     if (!bulkSelectText.trim()) return;
-    
+
     const searchIds = bulkSelectText
       .split(/[\n,\s]+/)
       .map(id => id.trim().toLowerCase())
@@ -956,18 +973,18 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
       return searchIds.some(searchId => {
         const sId = searchId.replace(/^0+/, '');
-        return orderIdStr.replace(/^0+/, '') === sId || 
-        orderIdShortStr.replace(/^0+/, '') === sId ||
-        (orderNumberStr && orderNumberStr.replace(/^0+/, '') === sId) ||
-        (shipmentIdStr && shipmentIdStr.replace(/^0+/, '') === sId) ||
-        (jenniShipmentIdStr && jenniShipmentIdStr.replace(/^0+/, '') === sId) ||
-        (shipmentNumberStr && shipmentNumberStr.replace(/^0+/, '') === sId) ||
-        (phoneStr && (phoneStr.replace(/^0+/, '') === sId || (sId.length >= 10 && phoneStr.replace(/^0+/, '').includes(sId))))
+        return orderIdStr.replace(/^0+/, '') === sId ||
+          orderIdShortStr.replace(/^0+/, '') === sId ||
+          (orderNumberStr && orderNumberStr.replace(/^0+/, '') === sId) ||
+          (shipmentIdStr && shipmentIdStr.replace(/^0+/, '') === sId) ||
+          (jenniShipmentIdStr && jenniShipmentIdStr.replace(/^0+/, '') === sId) ||
+          (shipmentNumberStr && shipmentNumberStr.replace(/^0+/, '') === sId) ||
+          (phoneStr && (phoneStr.replace(/^0+/, '') === sId || (sId.length >= 10 && phoneStr.replace(/^0+/, '').includes(sId))))
       });
     });
 
     const matchedIds = matchedOrders.map(o => o.id);
-    
+
     if (matchedIds.length > 0) {
       setSelectedOrderIds(matchedIds);
       setIsolatedOrderIds(matchedIds);
@@ -975,7 +992,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     } else {
       setNotificationModal({ show: true, message: `❌ لم يتم العثور على أي طلب يطابق الأرقام المدخلة.` });
     }
-    
+
     setShowBulkSelectModal(false);
     setBulkSelectText('');
   };
@@ -985,7 +1002,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     return returnsArchive.reduce((acc, record) => {
       let dateObj = new Date();
       if (record.timestamp) {
-         dateObj = record.timestamp instanceof Timestamp ? record.timestamp.toDate() : new Date(record.timestamp);
+        dateObj = record.timestamp instanceof Timestamp ? record.timestamp.toDate() : new Date(record.timestamp);
       }
       const monthKey = `${dateObj.getFullYear()}-${(dateObj.getMonth() + 1).toString().padStart(2, '0')}`;
       if (!acc[monthKey]) acc[monthKey] = [];
@@ -1001,7 +1018,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     return batches.reduce((acc: Record<string, any[]>, record: any) => {
       let dateObj = new Date();
       if (record.timestamp) {
-         dateObj = record.timestamp instanceof Timestamp ? record.timestamp.toDate() : new Date(record.timestamp);
+        dateObj = record.timestamp instanceof Timestamp ? record.timestamp.toDate() : new Date(record.timestamp);
       }
       const dayKey = dateObj.toLocaleDateString('en-GB'); // "dd/mm/yyyy"
       if (!acc[dayKey]) acc[dayKey] = [];
@@ -1022,8 +1039,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     if (!singleReceiveOrderId || !singleReceiveEmployee) return;
     setIsUpdating(true);
     try {
-      const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', singleReceiveOrderId);
-      await updateDoc(orderRef, { 
+      const orderRef = doc(db, 'users', activeUid, 'orders', singleReceiveOrderId);
+      await updateDoc(orderRef, {
         status: 'returned_warehouse',
         returnStatus: 'in_warehouse',
         receivedByEmployee: singleReceiveEmployee,
@@ -1043,7 +1060,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   const matchDateFilter = React.useCallback((order: any) => {
     if (!dateFilter || dateFilter === 'الكل') return true;
-    
+
     let d = null;
     if (order.date) {
       d = (order.date.toDate && typeof order.date.toDate === 'function') ? order.date.toDate() : new Date(order.date);
@@ -1075,26 +1092,26 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
       return d >= startOfMonth;
     }
-    
+
     if (dateFilter.includes('-')) {
       const [startStr, endStr] = dateFilter.split('-').map((s: string) => s.trim());
       if (startStr && endStr) {
         const parseGB = (str: string) => {
           const [dd, mm, yyyy] = str.split('/');
-          return new Date(Number(yyyy), Number(mm)-1, Number(dd));
+          return new Date(Number(yyyy), Number(mm) - 1, Number(dd));
         };
         const date1 = parseGB(startStr);
         const date2 = parseGB(endStr);
-        
+
         const sDate = new Date(Math.min(date1.getTime(), date2.getTime()));
         sDate.setHours(0, 0, 0, 0);
         const eDate = new Date(Math.max(date1.getTime(), date2.getTime()));
         eDate.setHours(23, 59, 59, 999);
-        
+
         return d >= sDate && d <= eDate;
       }
     }
-    
+
     return true;
   }, [dateFilter]);
 
@@ -1155,17 +1172,17 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   const discrepancyOrdersList = sourceOrders.filter(o => o.has_discrepancy);
   const landingPageOrdersList = sourceOrders.filter(isLandingPageOrder);
 
-  const baseList = activeTab === 'archived' ? archivedOrdersList 
-                 : activeTab === 'duplicates' ? duplicateOrdersList 
-                 : activeTab === 'returned' ? returnedOrdersList
-                 : activeTab === 'returned_warehouse' ? returnedWarehouseList
-                 : activeTab === 'discrepancies' ? discrepancyOrdersList
-                 : activeTab === 'landing_pages' ? landingPageOrdersList
-                 : sourceOrders;
+  const baseList = activeTab === 'archived' ? archivedOrdersList
+    : activeTab === 'duplicates' ? duplicateOrdersList
+      : activeTab === 'returned' ? returnedOrdersList
+        : activeTab === 'returned_warehouse' ? returnedWarehouseList
+          : activeTab === 'discrepancies' ? discrepancyOrdersList
+            : activeTab === 'landing_pages' ? landingPageOrdersList
+              : sourceOrders;
 
   const statusCounts = React.useMemo(() => {
     const counts: Record<string, number> = {};
-    const listToCount = isolatedOrderIds.length > 0 
+    const listToCount = isolatedOrderIds.length > 0
       ? dateFilteredOrders.filter(o => isolatedOrderIds.includes(o.id))
       : baseList;
 
@@ -1184,7 +1201,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   const getItemHierarchy = React.useCallback((item: any) => {
     if (!item) return { productId: '', productName: 'غير معروف', categoryId: '', categoryName: 'غير محدد', subcategoryId: '', subcategoryName: '', pageId: '', pageName: 'غير محدد' };
-    
+
     let prod = null;
     if (item.productId) {
       prod = products.find(p => p.id === item.productId);
@@ -1237,12 +1254,18 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     const oldTotalStr = (financials.oldTotal || '').toString().toLowerCase();
     const rawTotal = (order.totalAmount || order.price || '').toString().toLowerCase();
 
+    const orderQuantity = (order.items && order.items.length > 0)
+      ? order.items.reduce((sum: number, it: any) => sum + (Number(it.quantity) || 1), 0)
+      : (Number(order.totalQuantity) || Number(order.quantity) || 1);
+    const orderQuantityStr = orderQuantity.toString();
+
     const matchesColumn = (
       (displayId.includes(columnFilters.id.toLowerCase()) || idStr.includes(columnFilters.id.toLowerCase())) &&
       custName.includes(columnFilters.customerName.toLowerCase()) &&
       gov.includes(columnFilters.governorate.toLowerCase()) &&
       phone.includes(columnFilters.phone.toLowerCase()) &&
       (order.customerPhone2 || order.phone2 || '').toLowerCase().includes(columnFilters.phone2?.toLowerCase() || '') &&
+      (!columnFilters.quantity || orderQuantityStr.includes(columnFilters.quantity.trim())) &&
       (total.includes(columnFilters.totalAmount.toLowerCase()) || rawTotal.includes(columnFilters.totalAmount.toLowerCase()) || oldTotalStr.includes(columnFilters.totalAmount.toLowerCase())) &&
       (columnFilters.deliveryCost === '' || delivery.includes(columnFilters.deliveryCost.toLowerCase())) &&
       (columnFilters.netAmount === '' || net.includes(columnFilters.netAmount.toLowerCase()) || oldNetStr.includes(columnFilters.netAmount.toLowerCase())) &&
@@ -1257,9 +1280,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
     const searchLower = globalSearch.toLowerCase().trim();
     const normalizeStr = (str: string) => (str || '').toLowerCase().replace(/\s+/g, ' ').trim();
-    
+
     const productNames = (order.items || []).map((item: any) => normalizeStr(item.productName));
-    
+
     const allFields = [
       idStr, displayId, custName, gov, region, phone, total, rawTotal, oldTotalStr, net, oldNetStr,
       statusKey, statusLabel, aDate, aTime, empName, notes, shipComp, ...productNames
@@ -1312,7 +1335,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
 
   const baseFilteredOrders = React.useMemo(() => {
-    return (isolatedOrderIds.length > 0 
+    return (isolatedOrderIds.length > 0
       ? dateFilteredOrders.filter(o => isolatedOrderIds.includes(o.id)).filter(o => selectedStatus === 'all' || getStatusKey(o) === selectedStatus)
       : baseListAfterStatus)
       .filter(matchOrderSearchAndColumns);
@@ -1326,8 +1349,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     if (selectedOrderIds.length > 0) {
       return dateFilteredOrders.filter(o => selectedOrderIds.includes(o.id));
     }
-    const afterStatus = selectedStatus === 'all' 
-      ? dateFilteredOrders 
+    const afterStatus = selectedStatus === 'all'
+      ? dateFilteredOrders
       : dateFilteredOrders.filter(o => getStatusKey(o) === selectedStatus);
     return afterStatus.filter(matchOrderSearchAndColumns).filter(matchHierarchyFilters);
   }, [dateFilteredOrders, selectedOrderIds, selectedStatus, matchOrderSearchAndColumns, matchHierarchyFilters]);
@@ -1507,12 +1530,12 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
-    XLSX.writeFile(workbook, `${sheetName}_${new Date().toISOString().slice(0,10)}.xlsx`);
+    XLSX.writeFile(workbook, `${sheetName}_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   const totalPages = Math.max(1, Math.ceil(filteredOrders.length / itemsPerPage));
   const safeCurrentPage = Math.min(currentPage, totalPages);
-  
+
   const paginatedOrders = filteredOrders.slice(
     (safeCurrentPage - 1) * itemsPerPage,
     safeCurrentPage * itemsPerPage
@@ -1531,23 +1554,23 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   const handleCompanySelection = async (company: any) => {
     if (selectedOrderIds.length === 0) return;
-    
+
     setIsSendingToDelivery(true);
     try {
       const selectedOrdersData = orders.filter(o => selectedOrderIds.includes(o.id));
       const apiIntegration = company.apiIntegration || '';
       const companyName = company.name;
-      const uid = auth.currentUser?.uid || 'anonymous';
+      const uid = activeUid;
 
       // ==========================================
       // المسار فائق السرعة للشركات بدون API (مثل شركة الليث وغيرها)
       // ترحيل جماعي ذري (Atomic Batch) دفعة واحدة خلال أجزاء من الثانية!
       // ==========================================
       if (!apiIntegration) {
-        const validOrders = selectedOrdersData.filter(o => 
+        const validOrders = selectedOrdersData.filter(o =>
           o.status !== 'shipped' && o.status !== 'delivered' && o.status !== 'partial'
         );
-        
+
         if (validOrders.length === 0) {
           setNotificationModal({ show: true, message: 'جميع الطلبات المحددة مشحونة أو مكتملة مسبقاً.' });
           setShowCompanyModal(false);
@@ -1616,7 +1639,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
           for (const orderData of chunk) {
             const orderRef = doc(db, 'users', uid, 'orders', orderData.id);
-            
+
             // حساب كلفة التوصيل
             let deliveryCostToDeduct = 0;
             if (company.rates && orderData.governorate) {
@@ -1707,9 +1730,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
       for (const orderData of selectedOrdersData) {
         if (orderData.status === 'shipped' || orderData.status === 'delivered' || orderData.status === 'partial') {
-           failCount++;
-           lastError = 'الطلب مشحون أو مكتمل مسبقاً';
-           continue;
+          failCount++;
+          lastError = 'الطلب مشحون أو مكتمل مسبقاً';
+          continue;
         }
 
         let deliveryCostToDeduct = 0;
@@ -1762,10 +1785,10 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
           const batch = writeBatch(db);
           const orderRef = doc(db, 'users', uid, 'orders', orderData.id);
-          
+
           const updateData: any = {
-             status: 'shipped',
-             updatedAt: serverTimestamp()
+            status: 'shipped',
+            updatedAt: serverTimestamp()
           };
 
           if (apiIntegration === 'jenni') {
@@ -1786,9 +1809,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           }
 
           if (deliveryCostToDeduct > 0 && !orderData.deliveryCost) {
-             updateData.deliveryCost = deliveryCostToDeduct;
-             const currentTotal = orderData.totalAmount || orderData.price || 0;
-             updateData.totalAmount = currentTotal - deliveryCostToDeduct;
+            updateData.deliveryCost = deliveryCostToDeduct;
+            const currentTotal = orderData.totalAmount || orderData.price || 0;
+            updateData.totalAmount = currentTotal - deliveryCostToDeduct;
           }
 
           batch.update(orderRef, updateData);
@@ -1813,7 +1836,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
       setShowCompanyModal(false);
       setSelectedOrderIds([]);
-      
+
       if (failCount === 0) {
         setNotificationModal({ show: true, message: '✅ تم ترحيل الطلبات بنجاح!' });
       } else if (successCount > 0) {
@@ -1835,12 +1858,12 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       setNotificationModal({ show: true, message: 'يرجى تحديد طلبات للأرشفة.' });
       return;
     }
-    
+
     setIsUpdating(true);
     try {
       const batch = writeBatch(db);
       selectedOrderIds.forEach(id => {
-        const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', id);
+        const orderRef = doc(db, 'users', activeUid, 'orders', id);
         batch.update(orderRef, { isArchived: true });
         addLogToBatch(batch, id, 'أرشفة الطلب', 'تم نقل الطلب إلى الأرشيف');
       });
@@ -1848,8 +1871,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       setSelectedOrderIds([]);
       setNotificationModal({ show: true, message: `تم أرشفة ${selectedOrderIds.length} طلبات بنجاح!` });
     } catch (error) {
-       console.error("Error archiving orders:", error);
-       setNotificationModal({ show: true, message: 'حدث خطأ أثناء الأرشفة.' });
+      console.error("Error archiving orders:", error);
+      setNotificationModal({ show: true, message: 'حدث خطأ أثناء الأرشفة.' });
     } finally {
       setIsUpdating(false);
     }
@@ -1860,12 +1883,12 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       setNotificationModal({ show: true, message: 'يرجى تحديد طلبات للاستعادة.' });
       return;
     }
-    
+
     setIsUpdating(true);
     try {
       const batch = writeBatch(db);
       selectedOrderIds.forEach(id => {
-        const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', id);
+        const orderRef = doc(db, 'users', activeUid, 'orders', id);
         batch.update(orderRef, { isArchived: false });
         addLogToBatch(batch, id, 'استعادة الطلب', 'تمت استعادة الطلب من الأرشيف');
       });
@@ -1873,8 +1896,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       setSelectedOrderIds([]);
       setNotificationModal({ show: true, message: `تم استعادة ${selectedOrderIds.length} طلبات بنجاح!` });
     } catch (error) {
-       console.error("Error restoring orders:", error);
-       setNotificationModal({ show: true, message: 'حدث خطأ أثناء الاستعادة الجماعية.' });
+      console.error("Error restoring orders:", error);
+      setNotificationModal({ show: true, message: 'حدث خطأ أثناء الاستعادة الجماعية.' });
     } finally {
       setIsUpdating(false);
     }
@@ -1883,7 +1906,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   const handleRestoreOrder = async (orderId: string) => {
     setIsUpdating(true);
     try {
-      const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', orderId);
+      const orderRef = doc(db, 'users', activeUid, 'orders', orderId);
       await updateDoc(orderRef, { isArchived: false });
       setNotificationModal({ show: true, message: 'تم استعادة الطلب بنجاح!' });
     } catch (error) {
@@ -1898,7 +1921,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     setIsUpdating(true);
     try {
       const newStatus = currentStatus === 'in_warehouse' ? 'with_delivery' : 'in_warehouse';
-      const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', orderId);
+      const orderRef = doc(db, 'users', activeUid, 'orders', orderId);
       await updateDoc(orderRef, { returnStatus: newStatus });
       setNotificationModal({ show: true, message: 'تم تحديث موقف البضاعة بنجاح!' });
     } catch (error) {
@@ -1911,34 +1934,34 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   const confirmDeleteOrder = async () => {
     if (!orderToDelete) return;
-    
+
     const isDeleteLocked = !orderToDelete.isArchived && (['shipped', 'delivered', 'partial', 'returned', 'returned_agent', 'returned_warehouse', 'cancelled'].includes(orderToDelete.status) || orderToDelete.is_settled === true);
     if (isDeleteLocked) {
-       alert("لا يمكن حذف طلب نشط تم تسليمه أو إرجاعه أو تسويته. يرجى أرشفة الطلب أولاً لحذفه نهائياً.");
-       setOrderToDelete(null);
-       return;
+      alert("لا يمكن حذف طلب نشط تم تسليمه أو إرجاعه أو تسويته. يرجى أرشفة الطلب أولاً لحذفه نهائياً.");
+      setOrderToDelete(null);
+      return;
     }
-    
+
     setIsUpdating(true);
     try {
       const batch = writeBatch(db);
-      const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', orderToDelete.id);
-      
+      const orderRef = doc(db, 'users', activeUid, 'orders', orderToDelete.id);
+
       // If order is not cancelled or returned, we should return items to stock
       const state = getStockState(orderToDelete.status);
       const isAlreadyFreed = state === 'FREE';
-      
+
       if (!isAlreadyFreed && orderToDelete.items && orderToDelete.items.length > 0) {
         for (const item of orderToDelete.items) {
           if (item.isComposite && item.composition) {
             for (const comp of item.composition) {
-              const rawProdRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'products', comp.itemId);
+              const rawProdRef = doc(db, 'users', activeUid, 'products', comp.itemId);
               const rawSnap = await getDoc(rawProdRef);
               if (rawSnap.exists()) {
                 const rawData = rawSnap.data();
                 let stock = { ...rawData.stock };
                 let qtyToAdd = comp.quantityNeeded * item.quantity;
-                
+
                 // Return stock to first available store
                 const firstStoreKey = Object.keys(stock)[0] || 'default_store';
                 if (!stock[firstStoreKey]) {
@@ -1962,7 +1985,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               }
             }
           } else if (item.productId) {
-            const prodRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'products', item.productId);
+            const prodRef = doc(db, 'users', activeUid, 'products', item.productId);
             const prodSnap = await getDoc(prodRef);
             if (prodSnap.exists()) {
               const prodData = prodSnap.data();
@@ -1996,7 +2019,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       // Soft Delete the order document
       batch.update(orderRef, { isDeleted: true });
       await batch.commit();
-      
+
       setOrderToDelete(null);
       setNotificationModal({ show: true, message: 'تم حذف الطلب وإعادة المواد للمخزن (إن وجدت) بنجاح!' });
     } catch (error) {
@@ -2009,40 +2032,40 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   const confirmBulkDelete = async () => {
     if (selectedOrderIds.length === 0) return;
-    
+
     setIsUpdating(true);
     try {
       const batch = writeBatch(db);
       const selectedOrdersData = orders.filter(o => selectedOrderIds.includes(o.id));
       const validOrdersToDelete = selectedOrdersData.filter(o => {
-         const isDeleteLocked = !o.isArchived && (['shipped', 'delivered', 'partial', 'returned', 'returned_agent', 'returned_warehouse', 'cancelled'].includes(o.status) || o.is_settled === true);
-         return !isDeleteLocked;
+        const isDeleteLocked = !o.isArchived && (['shipped', 'delivered', 'partial', 'returned', 'returned_agent', 'returned_warehouse', 'cancelled'].includes(o.status) || o.is_settled === true);
+        return !isDeleteLocked;
       });
-      
+
       if (validOrdersToDelete.length === 0) {
-         alert("لا توجد طلبات قابلة للحذف (مقفل بالكامل).");
-         setIsUpdating(false);
-         setShowBulkDeleteModal(false);
-         return;
+        alert("لا توجد طلبات قابلة للحذف (مقفل بالكامل).");
+        setIsUpdating(false);
+        setShowBulkDeleteModal(false);
+        return;
       }
-      
+
       // Process each order for stock reversal
       for (const orderItem of validOrdersToDelete) {
-        const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', orderItem.id);
+        const orderRef = doc(db, 'users', activeUid, 'orders', orderItem.id);
         const state = getStockState(orderItem.status);
         const isAlreadyFreed = state === 'FREE';
-        
+
         if (!isAlreadyFreed && orderItem.items && orderItem.items.length > 0) {
           for (const item of orderItem.items) {
             if (item.isComposite && item.composition) {
               for (const comp of item.composition) {
-                const rawProdRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'products', comp.itemId);
+                const rawProdRef = doc(db, 'users', activeUid, 'products', comp.itemId);
                 const rawSnap = await getDoc(rawProdRef);
                 if (rawSnap.exists()) {
                   const rawData = rawSnap.data();
                   let stock = { ...rawData.stock };
                   let qtyToAdd = comp.quantityNeeded * item.quantity;
-                  
+
                   const firstStoreKey = Object.keys(stock)[0] || 'default_store';
                   if (!stock[firstStoreKey]) {
                     stock[firstStoreKey] = { quantity: 0, reserved: 0, unit: rawData.units?.[0]?.type || 'قطعة' };
@@ -2064,7 +2087,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                 }
               }
             } else if (item.productId) {
-              const prodRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'products', item.productId);
+              const prodRef = doc(db, 'users', activeUid, 'products', item.productId);
               const prodSnap = await getDoc(prodRef);
               if (prodSnap.exists()) {
                 const prodData = prodSnap.data();
@@ -2096,7 +2119,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         // Soft delete the order
         batch.update(orderRef, { isDeleted: true });
       }
-      
+
       await batch.commit();
       setSelectedOrderIds([]);
       setShowBulkDeleteModal(false);
@@ -2121,70 +2144,70 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   };
 
   const applyStockTransition = (stock: any, oldState: string, newState: string, qty: number, defaultUnit: string) => {
-      const changeReserved = (amount: number) => {
-         const firstStoreKey = Object.keys(stock)[0] || 'default_store';
-         if (!stock[firstStoreKey]) stock[firstStoreKey] = { quantity: 0, reserved: 0, unit: defaultUnit };
-         stock[firstStoreKey].reserved = (stock[firstStoreKey].reserved || 0) + amount;
-      };
+    const changeReserved = (amount: number) => {
+      const firstStoreKey = Object.keys(stock)[0] || 'default_store';
+      if (!stock[firstStoreKey]) stock[firstStoreKey] = { quantity: 0, reserved: 0, unit: defaultUnit };
+      stock[firstStoreKey].reserved = (stock[firstStoreKey].reserved || 0) + amount;
+    };
 
-      const changeQuantity = (amount: number) => {
-         if (amount > 0) {
-           const firstStoreKey = Object.keys(stock)[0] || 'default_store';
-           if (!stock[firstStoreKey]) stock[firstStoreKey] = { quantity: 0, reserved: 0, unit: defaultUnit };
-           stock[firstStoreKey].quantity += amount;
-         } else {
-           let remaining = Math.abs(amount);
-           for (const storeId in stock) {
-             if (remaining <= 0) break;
-             if (stock[storeId].quantity > 0) {
-               const deduct = Math.min(stock[storeId].quantity, remaining);
-               stock[storeId].quantity -= deduct;
-               remaining -= deduct;
-             }
-           }
-           if (remaining > 0) {
-             const firstStoreKey = Object.keys(stock)[0] || 'default_store';
-             if (!stock[firstStoreKey]) stock[firstStoreKey] = { quantity: 0, reserved: 0, unit: defaultUnit };
-             stock[firstStoreKey].quantity -= remaining;
-           }
-         }
-      };
-
-      if (oldState === 'SOFT_ALLOCATED' && newState === 'HARD_DEDUCTED') {
-         changeReserved(-qty);
-         changeQuantity(-qty);
-      } else if (oldState === 'SOFT_ALLOCATED' && newState === 'FREE') {
-         changeReserved(-qty);
-      } else if (oldState === 'HARD_DEDUCTED' && newState === 'FREE') {
-         changeQuantity(qty);
-      } else if (oldState === 'FREE' && newState === 'SOFT_ALLOCATED') {
-         changeReserved(qty);
-      } else if (oldState === 'FREE' && newState === 'HARD_DEDUCTED') {
-         changeQuantity(-qty);
-      } else if (oldState === 'HARD_DEDUCTED' && newState === 'SOFT_ALLOCATED') {
-         changeQuantity(qty);
-         changeReserved(qty);
+    const changeQuantity = (amount: number) => {
+      if (amount > 0) {
+        const firstStoreKey = Object.keys(stock)[0] || 'default_store';
+        if (!stock[firstStoreKey]) stock[firstStoreKey] = { quantity: 0, reserved: 0, unit: defaultUnit };
+        stock[firstStoreKey].quantity += amount;
+      } else {
+        let remaining = Math.abs(amount);
+        for (const storeId in stock) {
+          if (remaining <= 0) break;
+          if (stock[storeId].quantity > 0) {
+            const deduct = Math.min(stock[storeId].quantity, remaining);
+            stock[storeId].quantity -= deduct;
+            remaining -= deduct;
+          }
+        }
+        if (remaining > 0) {
+          const firstStoreKey = Object.keys(stock)[0] || 'default_store';
+          if (!stock[firstStoreKey]) stock[firstStoreKey] = { quantity: 0, reserved: 0, unit: defaultUnit };
+          stock[firstStoreKey].quantity -= remaining;
+        }
       }
+    };
+
+    if (oldState === 'SOFT_ALLOCATED' && newState === 'HARD_DEDUCTED') {
+      changeReserved(-qty);
+      changeQuantity(-qty);
+    } else if (oldState === 'SOFT_ALLOCATED' && newState === 'FREE') {
+      changeReserved(-qty);
+    } else if (oldState === 'HARD_DEDUCTED' && newState === 'FREE') {
+      changeQuantity(qty);
+    } else if (oldState === 'FREE' && newState === 'SOFT_ALLOCATED') {
+      changeReserved(qty);
+    } else if (oldState === 'FREE' && newState === 'HARD_DEDUCTED') {
+      changeQuantity(-qty);
+    } else if (oldState === 'HARD_DEDUCTED' && newState === 'SOFT_ALLOCATED') {
+      changeQuantity(qty);
+      changeReserved(qty);
+    }
   };
 
   const syncStockForStatusChange = async (items: any[], oldStatus: string, newStatus: string, batch: any) => {
     const oldState = getStockState(oldStatus);
     const newState = getStockState(newStatus);
-    
+
     if (oldState === newState) return; // No stock changes needed
 
     for (const item of items) {
       if (item.isComposite && item.composition) {
         for (const comp of item.composition) {
-          const rawProdRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'products', comp.itemId);
+          const rawProdRef = doc(db, 'users', activeUid, 'products', comp.itemId);
           const rawSnap = await getDoc(rawProdRef);
           if (rawSnap.exists()) {
             const rawData = rawSnap.data();
             let stock = { ...rawData.stock };
             let qty = comp.quantityNeeded * item.quantity;
-            
+
             applyStockTransition(stock, oldState, newState, qty, rawData.units?.[0]?.type || 'قطعة');
-            
+
             let newTotalBaseQuantity = 0;
             Object.values(stock).forEach((s: any) => {
               const uMul = rawData.units?.find((u: any) => u.type === s.unit)?.count || 1;
@@ -2195,7 +2218,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         }
       } else {
         if (!item.productId) continue;
-        const prodRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'products', item.productId);
+        const prodRef = doc(db, 'users', activeUid, 'products', item.productId);
         const prodSnap = await getDoc(prodRef);
         if (prodSnap.exists()) {
           const prodData = prodSnap.data();
@@ -2219,8 +2242,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     if (isReceivingReturn || !scanned.trim()) return;
     setIsReceivingReturn(true);
     try {
-      const found = orders.find(o => 
-        o.id.toLowerCase() === scanned.toLowerCase() || 
+      const found = orders.find(o =>
+        o.id.toLowerCase() === scanned.toLowerCase() ||
         o.id.slice(-6).toLowerCase() === scanned.toLowerCase()
       );
 
@@ -2235,7 +2258,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       }
 
       await confirmBulkStatusChange([found.id], 'returned_warehouse', true);
-      
+
       setRecentlyReceivedReturns(prev => [found, ...prev].slice(0, 50));
       setReturnsScannerInput('');
       if (returnsScannerInputRef.current) returnsScannerInputRef.current.focus();
@@ -2322,7 +2345,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     // 3. Fetch all product documents in parallel and build cache
     const productCache: Record<string, { ref: any; data: any; stock: any }> = {};
     const fetchPromises = allProductIds.map(async (productId) => {
-      const prodRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'products', productId);
+      const prodRef = doc(db, 'users', activeUid, 'products', productId);
       const prodSnap = await getDoc(prodRef);
       if (prodSnap.exists()) {
         const prodData = prodSnap.data();
@@ -2378,7 +2401,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   const handleStatusChangeRequest = (newStatus: string, targetOrderIds: string[]) => {
     const isExemptStatus = newStatus === 'pending' || newStatus === 'backordered' || newStatus === 'cancelled';
-    
+
     // Check if ALL target orders already have a shipping company
     const allHaveCompany = targetOrderIds.every(id => {
       const order = orders.find(o => o.id === id);
@@ -2456,8 +2479,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
     try {
       const batch = writeBatch(db);
-      const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', order.id);
-      
+      const orderRef = doc(db, 'users', activeUid, 'orders', order.id);
+
       batch.update(orderRef, {
         status: 'cancelled',
         deliveryStatus: hasJenniShipment ? 'CANCELLED_API' : 'CANCELLED_LOCAL',
@@ -2465,7 +2488,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       });
 
       await syncStockForStatusChange(order.items || [], order.status || 'pending', 'cancelled', batch);
-      
+
       addLogToBatch(batch, order.id, 'إلغاء طلب', 'تم إلغاء الطلب بالكامل');
 
       await batch.commit();
@@ -2486,10 +2509,10 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     try {
       const batch = writeBatch(db);
       let updatedCount = 0;
-      
+
       const newStatus = overrideStatus || bulkStatusValue;
       const newState = getStockState(newStatus);
-      
+
       const productCache: Record<string, { ref: any; data: any; stock: any; isDirty: boolean }> = {};
       const productIdsToFetch = new Set<string>();
 
@@ -2498,10 +2521,10 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       for (const orderId of targetOrderIds) {
         const orderToUpdate = orders.find(o => o.id === orderId);
         if (!orderToUpdate) continue;
-        
-        const isFullyLocked = false; 
+
+        const isFullyLocked = false;
         if (isFullyLocked) continue; // Unlocked shipped and delivered statuses
-        
+
         const oldStatus = orderToUpdate.status || 'pending';
         if (oldStatus !== newStatus || newStatus === 'delivered' || newStatus === 'shipped' || newStatus === 'partial') {
           validOrders.push({ order: orderToUpdate, oldStatus, newStatus });
@@ -2527,7 +2550,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
       // 2. Fetch all products in parallel
       const fetchPromises = Array.from(productIdsToFetch).map(async (productId) => {
-        const prodRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'products', productId);
+        const prodRef = doc(db, 'users', activeUid, 'products', productId);
         const prodSnap = await getDoc(prodRef);
         if (prodSnap.exists()) {
           const prodData = prodSnap.data();
@@ -2543,18 +2566,18 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
       // 3. Process each order and apply stock transitions in memory
       for (const { order, oldStatus, newStatus } of validOrders) {
-        const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', order.id);
-        
+        const orderRef = doc(db, 'users', activeUid, 'orders', order.id);
+
         const inputDeliveryCompany = deliveryCompany === 'أخرى' ? customDeliveryCompany : deliveryCompany;
         const effectiveCompany = inputDeliveryCompany.trim() !== '' ? inputDeliveryCompany.trim() : (order.shippingCompany || '').trim();
         const updateData: any = { status: newStatus };
-        
+
         if (effectiveCompany !== '') {
           // Only update shippingCompany if it was explicitly selected in the UI
           if (inputDeliveryCompany.trim() !== '') {
             updateData.shippingCompany = inputDeliveryCompany.trim();
           }
-          
+
           // Apply delivery cost deduction based on governorate using the effective company
           const company = shippingCompanies.find(c => c.name === effectiveCompany);
           if (company && company.rates && order.governorate) {
@@ -2580,7 +2603,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               const oGov = order.governorate.toUpperCase().trim();
               const rKey = govKey.trim();
               if (oGov.includes(rKey) || rKey.includes(oGov)) return true;
-              
+
               const mapped = EN_TO_AR_GOV[oGov] || [];
               return mapped.some(ar => rKey.includes(ar) || ar.includes(rKey));
             });
@@ -2595,7 +2618,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             }
           }
         }
-        
+
         if (newStatus === 'returned' || newStatus === 'returned_agent' || newStatus === 'returned_warehouse' || newStatus === 'pending') {
           updateData.deliveryCost = 0;
           if (order.deliveryCost > 0) {
@@ -2608,7 +2631,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             updateData.jenniShipmentId = '';
           }
         }
-        
+
         batch.update(orderRef, updateData);
         updatedCount++;
 
@@ -2662,7 +2685,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       }
 
       await batch.commit();
-      
+
       if (!skipNotification) {
         setNotificationModal({ show: true, message: `تم تحديث حالة ${updatedCount} طلبات بنجاح.` });
       }
@@ -2683,7 +2706,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     return products.filter(p => {
       if (!searchQueryEdit) return false;
       const query = searchQueryEdit.toLowerCase();
-      
+
       const pNameClean = p.name?.trim().toLowerCase();
       if (!pNameClean) return false;
 
@@ -2706,7 +2729,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     const existing = currentItems.find((item: any) => item.productId === product.id);
     let newItems;
     if (existing) {
-      newItems = currentItems.map((item: any) => 
+      newItems = currentItems.map((item: any) =>
         item.productId === product.id ? { ...item, quantity: item.quantity + 1, total: (item.quantity + 1) * item.unitPrice } : item
       );
     } else {
@@ -2721,7 +2744,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         composition: product.composition || null
       }];
     }
-    
+
     const newTotal = newItems.reduce((sum: number, item: any) => sum + (item.quantity * item.unitPrice), 0);
     setEditingOrder({
       ...editingOrder,
@@ -2735,7 +2758,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   const updateEditingOrderItemQuantity = (productId: string, newQty: number) => {
     if (!editingOrder || newQty < 1) return;
     const currentItems = editingOrder.items || [];
-    const newItems = currentItems.map((item: any) => 
+    const newItems = currentItems.map((item: any) =>
       item.productId === productId ? { ...item, quantity: newQty, total: newQty * item.unitPrice } : item
     );
     const newTotal = newItems.reduce((sum: number, item: any) => sum + (item.quantity * item.unitPrice), 0);
@@ -2749,7 +2772,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   const updateEditingOrderItemPrice = (productId: string, newPrice: number) => {
     if (!editingOrder || newPrice < 0) return;
     const currentItems = editingOrder.items || [];
-    const newItems = currentItems.map((item: any) => 
+    const newItems = currentItems.map((item: any) =>
       item.productId === productId ? { ...item, unitPrice: newPrice, total: item.quantity * newPrice } : item
     );
     const newTotal = newItems.reduce((sum: number, item: any) => sum + (item.quantity * item.unitPrice), 0);
@@ -2775,12 +2798,12 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
   const saveOrderUpdates = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingOrder) return;
-    
+
     setIsUpdating(true);
     try {
       const oldOrder = orders.find(o => o.id === editingOrder.id);
       if (!oldOrder) return;
-      
+
       const isFullyLocked = false; // TEMPORARILY UNLOCKED ['shipped', 'delivered', 'returned', 'cancelled'].includes(oldOrder.status) || oldOrder.isArchived || oldOrder.is_settled === true;
       if (isFullyLocked) {
         alert("🔒 إجراء مرفوض: الطلب مقفل بالكامل (مشحون، واصل، راجع، ملغى، أو متمت تسويته).");
@@ -2788,7 +2811,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         setEditingOrder(null);
         return;
       }
-      
+
       const isPartiallyLocked = oldOrder.status === 'shipped';
       if (isPartiallyLocked) {
         // Force reset locked fields to old values
@@ -2797,8 +2820,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         editingOrder.status = oldOrder.status;
         editingOrder.employeeName = oldOrder.employeeName;
       }
-      
-      const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', editingOrder.id);
+
+      const orderRef = doc(db, 'users', activeUid, 'orders', editingOrder.id);
       const batch = writeBatch(db);
 
       const updates: any = {
@@ -2833,7 +2856,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         editingOrder.status,
         batch
       );
-      
+
       // Track all changes granularly
       const changes: string[] = [];
       if ((oldOrder.customerName || '') !== (editingOrder.customerName || '')) {
@@ -2934,7 +2957,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       let fileUrl = null;
       if (returnBatchFile) {
         setIsUploadingFile(true);
-        const uid = auth.currentUser?.uid || 'anonymous';
+        const uid = activeUid;
         const fileExt = returnBatchFile.name.split('.').pop();
         const fileName = `returns_${Date.now()}.${fileExt}`;
         const storageRef = ref(storage, `users/${uid}/returns/${fileName}`);
@@ -2944,7 +2967,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       }
 
       // 0. Generate Sequential Batch ID
-      const counterRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'metadata', 'returnBatchCounter');
+      const counterRef = doc(db, 'users', activeUid, 'metadata', 'returnBatchCounter');
       const batchId = await runTransaction(db, async (transaction) => {
         const counterSnap = await transaction.get(counterRef);
         let currentId = 1000;
@@ -2957,20 +2980,20 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       });
 
       const batch = writeBatch(db);
-      const batchDocRef = doc(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'return_batches'));
-      
+      const batchDocRef = doc(collection(db, 'users', activeUid, 'return_batches'));
+
       const orderDetailsForBatch: any[] = [];
 
       for (const orderId of selectedOrderIds) {
-        const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', orderId);
+        const orderRef = doc(db, 'users', activeUid, 'orders', orderId);
         const orderData = orders.find(o => o.id === orderId);
-        
+
         const currentTotal = orderData?.totalAmount || orderData?.price || 0;
         const currentDeliveryCost = orderData?.deliveryCost || 0;
         const restoredTotal = currentTotal + currentDeliveryCost;
 
         // 1. Update internal Return Status AND Archive it, zero out deliveryCost and restore old totalAmount
-        batch.update(orderRef, { 
+        batch.update(orderRef, {
           returnStatus: 'in_warehouse',
           isArchived: true,
           archivedAt: serverTimestamp(),
@@ -3017,20 +3040,20 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   // Helper calculations for dynamic bulk action eligibility
   const selectedOrders = orders.filter(o => selectedOrderIds.includes(o.id));
-  
-  const canTransfer = selectedOrders.some(o => 
-    !['shipped', 'delivered', 'partial', 'returned', 'returned_agent', 'returned_warehouse', 'cancelled'].includes(o.status) && 
-    !o.isArchived && 
-    o.paymentStatus !== 'settled' && 
+
+  const canTransfer = selectedOrders.some(o =>
+    !['shipped', 'delivered', 'partial', 'returned', 'returned_agent', 'returned_warehouse', 'cancelled'].includes(o.status) &&
+    !o.isArchived &&
+    o.paymentStatus !== 'settled' &&
     o.is_settled !== true
   );
-  
+
   const canArchive = selectedOrders.some(o => !o.isArchived);
-  
-  const canDelete = selectedOrders.some(o => 
-    !['shipped', 'delivered', 'partial', 'returned', 'returned_agent', 'returned_warehouse', 'cancelled'].includes(o.status) && 
-    !o.isArchived && 
-    o.paymentStatus !== 'settled' && 
+
+  const canDelete = selectedOrders.some(o =>
+    !['shipped', 'delivered', 'partial', 'returned', 'returned_agent', 'returned_warehouse', 'cancelled'].includes(o.status) &&
+    !o.isArchived &&
+    o.paymentStatus !== 'settled' &&
     o.is_settled !== true
   );
 
@@ -3052,7 +3075,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       const exportData = ordersToExport.map(order => {
         const itemsList = (order.items || []).map((item: any) => `${item.productName} (الكمية: ${item.quantity})`).join(' | ');
         const statusLabel = statusMap[order.status || 'pending']?.label || order.status;
-        
+
         return {
           'رقم الطلب': order.id.slice(-6).toUpperCase(),
           'تاريخ الإضافة': order.addDate,
@@ -3091,7 +3114,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       const exportData = ordersToExport.map(order => {
         const itemsList = (order.items || []).map((item: any) => `${item.productName}(${item.quantity || 1})`).join(' + ');
         const totalQuantity = (order.items || []).reduce((sum: number, item: any) => sum + (Number(item.quantity) || 1), 0);
-        
+
         let formattedNotes = itemsList;
         if (order.notes) {
           formattedNotes += `\n\n*${order.notes}`;
@@ -3187,7 +3210,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       const exportData = ordersToExport.map((order, index) => {
         const itemsList = (order.items || []).map((item: any) => `${item.productName}(${item.quantity || 1})`).join(' + ');
         const totalQuantity = (order.items || []).reduce((sum: number, item: any) => sum + (Number(item.quantity) || 1), 0);
-        
+
         let formattedNotes = itemsList;
         if (order.notes) {
           formattedNotes += `\n\n*${order.notes}`;
@@ -3260,7 +3283,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
       const exportData = ordersToExport.map((order, index) => {
         const itemsList = (order.items || []).map((item: any) => `${item.productName}(${item.quantity || 1})`).join(' + ');
-        
+
         let formattedNotes = itemsList;
         if (order.notes) {
           formattedNotes += `\n\n*${order.notes}`;
@@ -3273,7 +3296,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
         let rawGov = (order.governorate || '').trim();
         let barqGov = rawGov;
-        
+
         if (rawGov.includes('الأنبار') || rawGov.includes('الرمادي') || rawGov.includes('الانبار')) barqGov = 'الأنبار';
         else if (rawGov.includes('بابل') || rawGov.includes('الحلة')) barqGov = 'بابل';
         else if (rawGov.includes('بغداد')) barqGov = 'بغداد';
@@ -3348,7 +3371,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       const exportData = ordersToExport.map((order, index) => {
         const itemsList = (order.items || []).map((item: any) => `${item.productName}(${item.quantity || 1})`).join(' + ');
         const totalQuantity = (order.items || []).reduce((sum: number, item: any) => sum + (Number(item.quantity) || 1), 0);
-        
+
         let formattedNotes = itemsList;
         if (order.notes) {
           formattedNotes += `\n\n*${order.notes}`;
@@ -3450,21 +3473,26 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     return customPrintStoreName.trim() || (pagesDb.length > 0 ? pagesDb[0].name : 'متجرنا');
   };
 
-  const handlePrintLabels = (size = '100x150', includeDeliveryCost = false) => {
-    const ordersToPrint = selectedOrders.length > 0 ? selectedOrders : filteredOrders;
-    
+  const handlePrintLabels = (size = '100x100', includeDeliveryCost = false, template: 'spire' | 'default' = 'spire', specificOrders?: any[]) => {
+    const ordersToPrint = specificOrders && specificOrders.length > 0
+      ? specificOrders
+      : (selectedOrders.length > 0 ? selectedOrders : filteredOrders);
+
     if (ordersToPrint.length === 0) {
       setNotificationModal({ show: true, message: 'لا يوجد طلبات للطباعة' });
       return;
     }
 
+    const isSpire = template === 'spire';
+
     const printContent = `
-      <html dir="rtl">
+      <html dir="rtl" lang="ar">
       <head>
-        <title>طباعة وصولات</title>
+        <title>${isSpire ? 'وصل استلام سبير SPIRE' : 'طباعة وصولات'}</title>
         <style>
-          @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap');
-          @page { size: ${size === '80x120' ? '80mm 120mm' : size === '100x100' ? '100mm 100mm' : '100mm 150mm'}; margin: 0; }
+          @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&family=Montserrat:wght@800;900&display=swap');
+          @page { size: ${size === '100x150' ? '100mm 150mm' : size === '80x120' ? '80mm 120mm' : '100mm 100mm'}; margin: 0; }
+          * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
           body { 
             font-family: 'Cairo', sans-serif; 
             margin: 0; 
@@ -3474,13 +3502,12 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             display: flex;
             flex-direction: column;
             align-items: center;
-            -webkit-print-color-adjust: exact;
           }
           .receipt { 
             width: 100mm; 
-            height: ${size === '100x100' ? '98mm' : '148mm'};
+            height: ${size === '100x150' ? '148mm' : size === '80x120' ? '118mm' : '94mm'};
             page-break-after: always; 
-            padding: ${size === '100x100' ? '2mm' : '5mm'}; 
+            padding: ${isSpire ? (size === '100x150' ? '8mm 8mm 6mm 8mm' : '5mm 6mm 5mm 6mm') : (size === '100x100' ? '2mm 3.5mm 5mm 3.5mm' : '5mm')}; 
             box-sizing: border-box;
             display: flex;
             flex-direction: column;
@@ -3490,141 +3517,561 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             ${size === '80x120' ? 'zoom: 0.8;' : ''}
           }
           .receipt:last-child { page-break-after: auto; }
-          ${size === '100x100' ? `
-            .receipt > div { margin-top: 1px !important; margin-bottom: 1px !important; }
-            .middle-box { min-height: 140px !important; }
-            .middle-box-right .qr-code { width: 55px !important; height: 55px !important; }
-            .bottom-barcode-row svg { height: 35px !important; }
-            .notes-box { flex-grow: 1 !important; min-height: 25px !important; margin-top: 2px !important; margin-bottom: 2px !important; font-size: 8pt !important; }
-            table td { padding: 1px 0 !important; font-size: 8pt !important; }
-          
-            .top-banner-row { min-height: 42px !important; }
-            .top-banner-black { width: 100px !important; font-size: 10pt !important; }
-            .middle-box > div { padding: 2px 6px !important; }
-            .middle-box { margin-bottom: 4px !important; }
-            .middle-box > div > div:first-child { margin-bottom: 5px !important; }
-            .store-info-row { margin-top: 2px !important; }
-            .store-info-row > div:first-child { font-size: 10pt !important; }
-            .store-info-row .qr-code { width: 30px !important; height: 30px !important; }
-            table { border-spacing: 0 1px !important; }
-            .receipt { padding-bottom: 0 !important; }
-            .bottom-barcode-row { margin-top: 2px !important; padding-top: 2px !important; margin-bottom: 0 !important; }` : ''}
+
+          /* SPIRE Specific Styles */
+          .spire-receipt {
+            width: 100mm;
+            height: ${size === '100x150' ? '146mm' : '94mm'};
+            max-height: ${size === '100x150' ? '146mm' : '94mm'};
+            padding: ${size === '100x150' ? '6mm 6mm 6mm 6mm' : '3mm 5mm 5mm 5mm'};
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            background-color: #fff;
+            overflow: hidden;
+            position: relative;
+          }
+          .spire-header {
+            direction: ltr; /* Keeps Logo on the Left and Title on the Right */
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: ${size === '100x150' ? '12px' : '2px'};
+            padding-bottom: 2px;
+          }
+          .spire-logo-box {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+          }
+          .spire-brand-col {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            text-align: left;
+          }
+          .spire-brand-title {
+            font-family: 'Montserrat', Arial, sans-serif;
+            font-size: 18pt;
+            font-weight: 900;
+            letter-spacing: 0.5px;
+            line-height: 0.95;
+            color: #111;
+          }
+          .spire-brand-sub {
+            font-size: 6.8pt;
+            font-weight: 700;
+            color: #333;
+            margin-top: 2px;
+            white-space: nowrap;
+          }
+          .spire-title-col {
+            direction: rtl;
+            text-align: right;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+          }
+          .spire-voucher-title {
+            font-size: 13.5pt;
+            font-weight: 700;
+            color: #222;
+            line-height: 1.05;
+          }
+          .spire-voucher-num {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 13pt;
+            font-weight: 900;
+            color: #000;
+            margin-top: 3px;
+            letter-spacing: 0.5px;
+          }
+          .spire-fields-body {
+            direction: rtl;
+            display: flex;
+            flex-direction: column;
+            gap: ${size === '100x150' ? '12px' : '4px'};
+            margin: auto 0;
+          }
+          .spire-field-row {
+            display: flex;
+            align-items: baseline;
+            gap: 5px;
+            font-size: ${size === '100x150' ? '12.5pt' : '11pt'};
+            line-height: 1.2;
+          }
+          .spire-field-label {
+            font-weight: 800;
+            color: #111;
+            min-width: 95px;
+            text-align: right;
+            white-space: nowrap;
+          }
+          .spire-field-val {
+            font-weight: 700;
+            color: #000;
+            flex: 1;
+            text-align: right;
+          }
+          .spire-field-val.price-highlight {
+            font-size: ${size === '100x150' ? '14pt' : '12.5pt'};
+            font-weight: 900;
+          }
+          .spire-footer-row {
+            direction: ltr; /* Keeps QR on Left, Serial Center, Notes on Right */
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            margin-top: 2px;
+            padding-bottom: 2mm;
+          }
+          .spire-qr-group {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 78px;
+          }
+          .spire-qr-instruction {
+            direction: rtl;
+            font-size: 5.8pt;
+            font-weight: 800;
+            color: #222;
+            text-align: center;
+            line-height: 1.15;
+            margin-bottom: 1px;
+          }
+          .spire-qr-arrow {
+            margin: 0 0 1px 0;
+          }
+          .spire-qr-canvas {
+            width: 66px;
+            height: 66px;
+            display: block;
+            background: #ffffff;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+          }
+          .spire-center-num {
+            font-size: 8.5pt;
+            font-weight: 700;
+            color: #444;
+            margin-bottom: 2px;
+          }
+          .spire-important-notes {
+            direction: rtl;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            text-align: right;
+            max-width: 60%;
+            margin-bottom: 2px;
+          }
+          .spire-notes-heading {
+            font-size: 8.5pt;
+            font-weight: 800;
+            color: #111;
+            margin-bottom: 2px;
+          }
+          .spire-note-text {
+            font-size: 6.8pt;
+            font-weight: 700;
+            color: #333;
+            line-height: 1.3;
+          }
+          /* Default Layout Adjustments */
+          ${!isSpire && size === '100x100' ? `
+            .receipt {
+              height: 96mm !important;
+              max-height: 96mm !important;
+              padding: 2mm 3.5mm 4mm 3.5mm !important;
+              box-sizing: border-box !important;
+            }
+            .top-banner-row { 
+              min-height: 34px !important; 
+              margin-bottom: 2px !important; 
+            }
+            .top-banner-black { 
+              width: 90px !important; 
+              font-size: 9pt !important; 
+            }
+            .store-info-row { 
+              margin-top: 2px !important; 
+              margin-bottom: 2px !important; 
+            }
+            .store-info-row > div:first-child { 
+              font-size: 9.5pt !important; 
+            }
+            .store-info-row .qr-code { 
+              width: 24px !important; 
+              height: 24px !important; 
+            }
+            .middle-box { 
+              min-height: 118px !important; 
+              margin-top: 2px !important; 
+              margin-bottom: 3px !important; 
+            }
+            .middle-box-left { 
+              padding: 3px 6px 6px 6px !important; 
+            }
+            .middle-box-left > div:first-child { 
+              margin-bottom: 2px !important; 
+            }
+            .middle-box-left table { 
+              border-spacing: 0 1px !important; 
+            }
+            .middle-box-left table td { 
+              padding: 1px 0 !important; 
+              font-size: 7.8pt !important; 
+            }
+            .middle-box-right { 
+              padding: 4px !important; 
+            }
+            .middle-box-right .qr-code { 
+              width: 52px !important; 
+              height: 52px !important; 
+            }
+            .middle-box-right div {
+              margin-top: 2px !important;
+              font-size: 7.5pt !important;
+            }
+            .notes-box { 
+              height: 46px !important;
+              min-height: 46px !important; 
+              max-height: 46px !important; 
+              overflow: hidden !important;
+              margin-top: 2px !important; 
+              margin-bottom: 3px !important; 
+            }
+            .notes-box > div:first-child {
+              width: 70px !important;
+              font-size: 9pt !important;
+              font-weight: 900 !important;
+              flex-shrink: 0 !important;
+            }
+            .notes-box > div:last-child {
+              flex: 1 !important;
+              min-width: 0 !important;
+              padding: 2px 6px !important;
+              overflow: hidden !important;
+              display: -webkit-box !important;
+              -webkit-line-clamp: 3 !important;
+              -webkit-box-orient: vertical !important;
+              word-break: break-word !important;
+            }
+            .bottom-barcode-row { 
+              margin-top: auto !important; 
+              padding-top: 2px !important; 
+              margin-bottom: 4mm !important; 
+              align-items: center !important;
+            }
+            .bottom-barcode-row svg.linear-barcode { 
+              width: 125px !important; 
+              height: 35px !important; 
+            }
+            .bottom-barcode-row > div:nth-child(2) {
+              font-size: 13pt !important;
+              font-weight: 900 !important;
+              border: 1.5px solid #000 !important;
+              border-radius: 4px !important;
+              padding: 1px 8px !important;
+              line-height: 1.1 !important;
+              min-width: 28px !important;
+              text-align: center !important;
+            }
+            .bottom-barcode-row > div:last-child > div:first-child {
+              font-size: 7.2pt !important;
+              line-height: 1.15 !important;
+            }
+            .bottom-barcode-row > div:last-child svg {
+              width: 18px !important;
+              height: 18px !important;
+            }
+            .bottom-barcode-row > div:last-child > div:nth-child(2) {
+              height: 18px !important;
+            }` : ''}
         </style>
         <script src="https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js"></script>
         <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
       </head>
       <body>
         ${ordersToPrint.map((order, index) => {
-          const totalQuantity = (order.items || []).reduce((sum: number, item: any) => sum + (Number(item.quantity) || 1), 0);
-          const productNames = (order.items || []).map((item: any) => `${item.productName}(${item.quantity || 1})`).join(' + ');
-          const orderStoreName = getOrderWaybillStoreName(order);
-          let dateObj = new Date();
-          if (order.date) {
-            dateObj = order.date.toDate ? order.date.toDate() : (order.date.seconds ? new Date(order.date.seconds * 1000) : new Date(order.date));
-          }
-          const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}-${(dateObj.getMonth() + 1).toString().padStart(2, '0')}-${dateObj.getFullYear()}`;
-          const formattedTime = dateObj.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-          const orderId = order.orderNumber || order.id.slice(-10).toUpperCase();
+      const totalQuantity = (order.items || []).reduce((sum: number, item: any) => sum + (Number(item.quantity) || 1), 0);
+      const productNames = (order.items || []).map((item: any) => `${item.productName}(${item.quantity || 1})`).join(' + ');
+      const orderStoreName = getOrderWaybillStoreName(order);
+      let dateObj = new Date();
+      if (order.date) {
+        dateObj = order.date.toDate ? order.date.toDate() : (order.date.seconds ? new Date(order.date.seconds * 1000) : new Date(order.date));
+      }
+      const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}-${(dateObj.getMonth() + 1).toString().padStart(2, '0')}-${dateObj.getFullYear()}`;
+      const formattedTime = dateObj.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+      const orderId = order.orderNumber || order.id.slice(-10).toUpperCase();
+      const finalReceiptNumber = order.receiptNumber || orderId;
 
-          let phoneStr = order.customerPhone || order.phone || '';
-          let waPhone = phoneStr.replace(/\D/g, '');
-          if (waPhone.startsWith('07')) {
-             waPhone = '964' + waPhone.substring(1);
+      let phone1 = (order.customerPhone || order.phone || order.phoneNumber || order.customer_phone || '').toString().trim();
+      let phone2 = (order.customerPhone2 || order.phone2 || order.secondaryPhone || order.customer_phone2 || order.altPhone || '').toString().trim();
+      if (!phone2 && phone1) {
+        if (phone1.includes('-')) {
+          const parts = phone1.split('-');
+          phone1 = parts[0].trim();
+          if (parts[1]) phone2 = parts.slice(1).join('-').trim();
+        } else if (phone1.includes('/')) {
+          const parts = phone1.split('/');
+          phone1 = parts[0].trim();
+          if (parts[1]) phone2 = parts.slice(1).join('/').trim();
+        } else if (phone1.includes(',')) {
+          const parts = phone1.split(',');
+          phone1 = parts[0].trim();
+          if (parts[1]) phone2 = parts.slice(1).join(',').trim();
+        } else if (phone1.includes('\n')) {
+          const parts = phone1.split('\n');
+          phone1 = parts[0].trim();
+          if (parts[1]) phone2 = parts.slice(1).join(' ').trim();
+        } else {
+          const matches = phone1.match(/07\d{8,9}/g);
+          if (matches && matches.length >= 2) {
+            phone1 = matches[0];
+            phone2 = matches[1];
           }
+        }
+      }
+      if (phone2 === phone1) {
+        phone2 = '';
+      }
 
-          return `
+      let phoneStr = phone1;
+      let waPhone = phoneStr.replace(/\D/g, '');
+      if (waPhone.startsWith('07')) {
+        waPhone = '964' + waPhone.substring(1);
+      }
+
+      const priceVal = (order.totalAmount || order.price || 0) + (includeDeliveryCost ? (order.deliveryCost || 0) : 0);
+      const is100x100 = size === '100x100';
+
+      const notesContent = [productNames, order.notes ? `ملاحظة: ${order.notes}` : ''].filter(Boolean).join(' | ');
+      const notesLen = notesContent.length;
+      let notesFontSize = '7.8pt';
+      let notesLineHeight = '1.2';
+      if (is100x100) {
+        if (notesLen > 140) {
+          notesFontSize = '6.2pt';
+          notesLineHeight = '1.1';
+        } else if (notesLen > 90) {
+          notesFontSize = '7pt';
+          notesLineHeight = '1.15';
+        } else if (notesLen > 50) {
+          notesFontSize = '7.6pt';
+          notesLineHeight = '1.2';
+        } else {
+          notesFontSize = '8.2pt';
+          notesLineHeight = '1.25';
+        }
+      }
+
+      if (isSpire) {
+        return `
+              <div class="spire-receipt">
+                <!-- Top Row: Logo Left, Title Right -->
+                <div class="spire-header">
+                  <!-- Left: SPIRE Logo + Icon -->
+                  <div class="spire-logo-box">
+                    <div class="spire-brand-col">
+                      <span class="spire-brand-title">SPIRE</span>
+                      <span class="spire-brand-sub">سبير نحو التوصيل السريع</span>
+                    </div>
+                    <svg width="34" height="34" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                      <line x1="8" y1="36" x2="30" y2="36" stroke="#111" stroke-width="4.5" stroke-linecap="round"/>
+                      <line x1="2" y1="50" x2="36" y2="50" stroke="#111" stroke-width="4.5" stroke-linecap="round"/>
+                      <line x1="10" y1="64" x2="28" y2="64" stroke="#111" stroke-width="4.5" stroke-linecap="round"/>
+                      <circle cx="58" cy="50" r="32" stroke="#111" stroke-width="6"/>
+                      <path d="M42 38 L68 50 L42 62 L48 50 Z" fill="#111"/>
+                      <circle cx="58" cy="50" r="15" stroke="#111" stroke-width="2.5" stroke-dasharray="5 3"/>
+                    </svg>
+                  </div>
+
+                  <!-- Right: Title & Receipt Number -->
+                  <div class="spire-title-col">
+                    <div class="spire-voucher-title">وصل استلام</div>
+                    <div class="spire-voucher-num">
+                      <span>رقم الوصل :</span>
+                      <span>${finalReceiptNumber}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Middle Body Fields -->
+                <div class="spire-fields-body">
+                  <div class="spire-field-row">
+                    <span class="spire-field-label">اسم العميل :</span>
+                    <span class="spire-field-val">${order.customerName ? (order.customerName + (orderStoreName ? ' (' + orderStoreName + ')' : '')) : (orderStoreName || 'متجرنا')}</span>
+                  </div>
+
+                  <div class="spire-field-row">
+                    <span class="spire-field-label">هاتف الزبون :</span>
+                    <span class="spire-field-val" dir="ltr">${phone1 || '---'}</span>
+                  </div>
+
+                  ` + (phone2 ? `
+                  <div class="spire-field-row">
+                    <span class="spire-field-label">هاتف احتياطي :</span>
+                    <span class="spire-field-val" dir="ltr">${phone2}</span>
+                  </div>` : '') + `
+
+                  <div class="spire-field-row">
+                    <span class="spire-field-label">العنوان:</span>
+                    <span class="spire-field-val">${order.governorate || ''} ${order.region ? ' - ' + order.region : ''} ${order.addressDetails ? ' - ' + order.addressDetails : ''}</span>
+                  </div>
+
+                  <div class="spire-field-row">
+                    <span class="spire-field-label">السعر :</span>
+                    <span class="spire-field-val price-highlight">${new Intl.NumberFormat('en-US').format(priceVal)} د.ع</span>
+                  </div>
+
+                  ${productNames ? `
+                  <div class="spire-field-row" style="margin-top: 1px; font-size: 8.5pt; color: #333; border-top: 1px dashed #cbd5e1; padding-top: 2px;">
+                    <span class="spire-field-label" style="font-size: 8pt; color: #555; min-width: 65px;">المحتويات:</span>
+                    <span class="spire-field-val" style="font-size: 8.5pt;">${productNames}${order.notes ? ' | ' + order.notes : ''}</span>
+                  </div>` : ''}
+                </div>
+
+                <!-- Bottom Footer: QR Left, Serial Center, Notes Right -->
+                <div class="spire-footer-row">
+                  <!-- QR and Instruction on the LEFT -->
+                  <div class="spire-qr-group">
+                    <div class="spire-qr-instruction">
+                      من داخل التطبيق<br>
+                      وجه كاميرا هاتفك
+                    </div>
+                    <svg class="spire-qr-arrow" width="16" height="18" viewBox="0 0 24 28" fill="none">
+                      <path d="M12 2 C 19 6, 19 15, 12 20" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round"/>
+                      <path d="M8 15 L 12 20 L 16 15" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <canvas class="spire-qr-canvas" width="260" height="260" data-value="${finalReceiptNumber}"></canvas>
+                  </div>
+
+                  <!-- Center Number (Sequence of printed batch) -->
+                  <div class="spire-center-num">
+                    ${index + 1}
+                  </div>
+
+                  <!-- Notes on the RIGHT -->
+                  <div class="spire-important-notes">
+                    <div class="spire-notes-heading">ملاحظات مهمة</div>
+                    <div class="spire-note-text">1- يسقط حق المطالبة بالوصل بعد شهر من تاريخه.</div>
+                    <div class="spire-note-text">2- الشركة مسؤولة عن توصيل الطلبات فقط.</div>
+                  </div>
+                </div>
+              </div>
+            `;
+      }
+
+      return `
             <div class="receipt">
               <!-- Top Date Row -->
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <div style="font-size: 11pt; font-weight: 900; display: flex; align-items: center; gap: 5px;">
-                  شركة الوساطة للتوصيل السريع <span style="font-size: 12pt;">🛍️</span>
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: ${is100x100 ? '2px' : '8px'};">
+                <div style="font-size: ${is100x100 ? '9.5pt' : '11pt'}; font-weight: 900; display: flex; align-items: center; gap: 5px;">
+                  شركة الوساطة للتوصيل السريع <span style="font-size: ${is100x100 ? '10pt' : '12pt'};">🛍️</span>
                 </div>
-                <div style="font-size: 9pt; font-weight: bold; direction: rtl; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1;">
+                <div style="font-size: ${is100x100 ? '8pt' : '9pt'}; font-weight: bold; direction: rtl; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1;">
                   <div>تاريخ انشاء الشحنة <span style="font-weight: 900; margin-right: 5px; direction: ltr; display: inline-block;">${formattedDate}</span></div>
-                  <div style="font-weight: 900; direction: ltr; color: #555; font-size: 8pt; margin-top: 2px;">${formattedTime}</div>
+                  <div style="font-weight: 900; direction: ltr; color: #555; font-size: ${is100x100 ? '7.5pt' : '8pt'}; margin-top: 1px;">${formattedTime}</div>
                 </div>
               </div>
 
               <!-- Row 1: Top Banner Arrow -->
-              <div class="top-banner-row" style="display: flex; border: 1px solid #000; min-height: 55px; position: relative; align-items: stretch;">
-                <div class="top-banner-black" style="width: 140px; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 11pt; font-weight: bold; clip-path: polygon(25px 0, 100% 0, 100% 100%, 25px 100%, 0 50%); margin-left: -1px;">
+              <div class="top-banner-row" style="display: flex; border: 1px solid #000; min-height: ${is100x100 ? '34px' : '55px'}; position: relative; align-items: stretch; margin-bottom: ${is100x100 ? '2px' : '0'};">
+                <div class="top-banner-black" style="width: ${is100x100 ? '90px' : '140px'}; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; font-size: ${is100x100 ? '9pt' : '11pt'}; font-weight: bold; clip-path: polygon(${is100x100 ? '16px' : '25px'} 0, 100% 0, 100% 100%, ${is100x100 ? '16px' : '25px'} 100%, 0 50%); margin-left: -1px;">
                   من المركز
                 </div>
-                <div style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 4px 5px;">
-                  <div style="font-size: 11pt; font-weight: bold; line-height: 1.1; text-align: center;">الى <span style="font-size: 14pt; font-weight: 900;">${order.governorate || ''}</span></div>
-                  <div style="font-size: 9pt; font-weight: bold; line-height: 1.1; text-align: center; margin-top: 2px;">${order.region || ''}</div>
+                <div style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: ${is100x100 ? '2px 4px' : '4px 5px'};">
+                  <div style="font-size: ${is100x100 ? '9.5pt' : '11pt'}; font-weight: bold; line-height: 1.1; text-align: center;">الى <span style="font-size: ${is100x100 ? '12pt' : '14pt'}; font-weight: 900;">${order.governorate || ''}</span></div>
+                  <div style="font-size: ${is100x100 ? '7.8pt' : '9pt'}; font-weight: bold; line-height: 1.1; text-align: center; margin-top: 1px;">${order.region || ''}</div>
                 </div>
               </div>
 
               <!-- Row 2: Store Info -->
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
-                <div style="font-size: 11pt; font-weight: bold;">
+              <div class="store-info-row" style="display: flex; justify-content: space-between; align-items: center; margin-top: ${is100x100 ? '2px' : '10px'}; margin-bottom: ${is100x100 ? '2px' : '0'};">
+                <div style="font-size: ${is100x100 ? '9.5pt' : '11pt'}; font-weight: bold;">
                   اسم المتجر: <span style="font-weight: 900;">${orderStoreName}</span>
                 </div>
                 <div style="text-align: center;">
-                  <canvas class="qr-code" data-value="${orderId}" style="width: 32px; height: 32px;"></canvas>
+                  <canvas class="qr-code" data-value="${orderId}" style="width: ${is100x100 ? '24px' : '32px'}; height: ${is100x100 ? '24px' : '32px'};"></canvas>
                   <div style="font-size: 6pt; color: #666; font-weight: bold;">رقم الوصل</div>
-                  <div style="font-weight: bold; font-size: 8pt;">${orderId}</div>
+                  <div style="font-weight: bold; font-size: ${is100x100 ? '7.5pt' : '8pt'};">${orderId}</div>
                 </div>
-                <div style="width: 90px; height: 35px;"></div>
+                <div style="width: ${is100x100 ? '60px' : '90px'}; height: ${is100x100 ? '24px' : '35px'};"></div>
               </div>
 
               <!-- Row 3: Middle Box -->
-              <div class="middle-box" style="border: 1px solid #000; display: flex; margin-top: 10px; min-height: 205px; box-sizing: border-box;">
-                <div style="width: 65%; padding: 10px; box-sizing: border-box; position: relative; display: flex; flex-direction: column;">
-                   <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 15px;">
-                      <div style="font-weight: 900; font-size: 10pt; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
-                         معلومات الزبون <span style="font-size: 12pt;">👤</span>
+              <div class="middle-box" style="border: 1px solid #000; display: flex; margin-top: ${is100x100 ? '2px' : '10px'}; min-height: ${is100x100 ? (phone2 ? '128px' : '118px') : '205px'}; box-sizing: border-box; margin-bottom: ${is100x100 ? '3px' : '0'};">
+                <div class="middle-box-left" style="width: ${is100x100 ? '68%' : '65%'}; padding: ${is100x100 ? '3px 6px 6px 6px' : '10px'}; box-sizing: border-box; position: relative; display: flex; flex-direction: column;">
+                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: ${is100x100 ? '2px' : '15px'};">
+                      <div style="font-weight: 900; font-size: ${is100x100 ? '9pt' : '10pt'}; display: flex; align-items: center; gap: 4px; white-space: nowrap;">
+                         معلومات الزبون <span style="font-size: ${is100x100 ? '10pt' : '12pt'};">👤</span>
                       </div>
-                      <div style="background: #000; color: #fff; padding: 4px 15px 4px 5px; font-weight: bold; font-size: 10pt; clip-path: polygon(0 0, 100% 0, 85% 50%, 100% 100%, 0 100%); width: 110px; text-align: center; margin-left: -10px;">
-                         ${new Intl.NumberFormat('en-US').format((order.totalAmount || order.price || 0) + (includeDeliveryCost ? (order.deliveryCost || 0) : 0))} د.ع
+                      <div style="background: #000; color: #fff; padding: ${is100x100 ? '2px 8px' : '4px 15px 4px 5px'}; font-weight: bold; font-size: ${is100x100 ? '9pt' : '10pt'}; clip-path: polygon(0 0, 100% 0, 85% 50%, 100% 100%, 0 100%); width: ${is100x100 ? '90px' : '110px'}; text-align: center; margin-left: ${is100x100 ? '-6px' : '-10px'};">
+                         ${new Intl.NumberFormat('en-US').format(priceVal)} د.ع
                       </div>
                    </div>
                    
-                   <table style="width: 100%; font-size: 8pt; font-weight: bold; border-collapse: separate; border-spacing: 0 4px;">
-                      <tr><td style="color: #000; width: 65px; text-align: right;">اسم الزبون:</td><td style="text-align: right; font-size: 9pt;">${order.bookingEmployeeName || order.employeeName || ''}</td></tr>
-                      <tr><td style="color: #000; text-align: right; vertical-align: middle;">هاتف:</td><td style="text-align: right; direction: ltr;">
-                         <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px;">
-                           <span style="font-size: 9pt;">${phoneStr}</span>
-                           ${waPhone ? `<canvas class="phone-qr" data-value="https://wa.me/${waPhone}" style="width: 32px; height: 32px;"></canvas>` : ''}
-                         </div>
-                      </td></tr>
+                   <table style="width: 100%; font-size: ${is100x100 ? '7.8pt' : '8pt'}; font-weight: bold; border-collapse: separate; border-spacing: ${is100x100 ? '0 1px' : '0 4px'};">
+                      <tr>
+                        <td style="color: #000; width: ${is100x100 ? '65px' : '62px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">اسم الزبون:</td>
+                        <td style="text-align: right; font-size: ${is100x100 ? '8pt' : '9pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 800;">${order.customerName || order.customer_name || order.bookingEmployeeName || order.employeeName || ''}</td>
+                      </tr>
+                      <tr>
+                        <td style="color: #000; width: ${is100x100 ? '65px' : '62px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">هاتف الزبون:</td>
+                        <td style="text-align: right; direction: ltr; font-size: ${is100x100 ? '8pt' : '9pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 900; letter-spacing: 0.3px;">${phone1 || ''}</td>
+                      </tr>
+                      ${phone2 ? `
+                      <tr>
+                        <td style="color: #000; width: ${is100x100 ? '65px' : '62px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">هاتف احتياطي:</td>
+                        <td style="text-align: right; direction: ltr; font-size: ${is100x100 ? '8pt' : '9pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 900; letter-spacing: 0.3px;">${phone2}</td>
+                      </tr>` : ''}
                       ${size === '100x100' ? `
-                      <tr><td style="color: #000; text-align: right;">العنوان:</td><td style="text-align: right; font-size: 9pt;">${order.governorate || ''} / ${order.region || ''}</td></tr>
+                      <tr>
+                        <td style="color: #000; width: 65px; text-align: right; padding: 1px 0; white-space: nowrap;">العنوان:</td>
+                        <td style="text-align: right; font-size: 7.8pt; padding: 1px 0; font-weight: 800;">${order.governorate || ''} / ${order.region || ''}</td>
+                      </tr>
                       ` : `
                       <tr><td style="color: #000; text-align: right;">المحافظة:</td><td style="text-align: right; font-size: 9pt;">${order.governorate || ''}</td></tr>
                       <tr><td style="color: #000; text-align: right;">المنطقة:</td><td style="text-align: right; font-size: 9pt;">${order.region || ''}</td></tr>
                       `}
-                      <tr><td style="color: #000; text-align: right;">العدد:</td><td style="text-align: right; font-size: 9pt;">${totalQuantity}</td></tr>
+                      <tr>
+                        <td style="color: #000; width: ${is100x100 ? '65px' : '62px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">العدد:</td>
+                        <td style="text-align: right; font-size: ${is100x100 ? '8.5pt' : '9pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 900;">${totalQuantity}</td>
+                      </tr>
                    </table>
                 </div>
-                <div style="width: 35%; border-right: 1px solid #000; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px; box-sizing: border-box;">
-                   <canvas class="qr-code" data-value="${orderId}" style="width: 80px; height: 80px;"></canvas>
-                   <div style="font-size: 7pt; margin-top: 10px; color: #666; font-weight: bold;">رقم الوصل</div>
-                   <div style="font-weight: bold; font-size: 10pt;">${orderId}</div>
+                <div class="middle-box-right" style="width: ${is100x100 ? '32%' : '35%'}; border-right: 1px solid #000; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: ${is100x100 ? '4px' : '10px'}; box-sizing: border-box;">
+                   <canvas class="qr-code" data-value="${orderId}" style="width: ${is100x100 ? '52px' : '80px'}; height: ${is100x100 ? '52px' : '80px'};"></canvas>
+                   <div style="font-size: ${is100x100 ? '6pt' : '7pt'}; margin-top: ${is100x100 ? '2px' : '10px'}; color: #666; font-weight: bold;">رقم الوصل</div>
+                   <div style="font-weight: bold; font-size: ${is100x100 ? '8pt' : '10pt'};">${orderId}</div>
                 </div>
               </div>
 
               <!-- Row 3.5: Notes Box -->
-              <div class="notes-box" style="border: 1px solid #000; display: flex; margin-top: 10px; min-height: 40px; box-sizing: border-box; align-items: stretch;">
-                <div style="width: 80px; flex-shrink: 0; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 10pt; font-weight: bold; margin-right: -1px;">
+              <div class="notes-box" style="border: 1px solid #000; display: flex; margin-top: ${is100x100 ? '2px' : '10px'}; height: ${is100x100 ? '46px' : 'auto'}; min-height: ${is100x100 ? '46px' : '40px'}; max-height: ${is100x100 ? '46px' : 'none'}; box-sizing: border-box; align-items: stretch; margin-bottom: ${is100x100 ? '3px' : '0'}; overflow: hidden;">
+                <div style="width: ${is100x100 ? '70px' : '80px'}; flex-shrink: 0; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; font-size: ${is100x100 ? '9pt' : '10pt'}; font-weight: 900; margin-right: -1px;">
                   الملاحظات
                 </div>
-                <div style="flex: 1; padding: 5px 10px; font-size: 9pt; font-weight: bold; display: flex; align-items: center; text-align: right; line-height: 1.2;">
-                  ${productNames}${order.notes ? ' | ملاحظة: ' + order.notes : ''}
+                <div style="flex: 1; min-width: 0; padding: ${is100x100 ? '2px 6px' : '5px 10px'}; font-size: ${is100x100 ? notesFontSize : '9pt'}; line-height: ${is100x100 ? notesLineHeight : '1.2'}; font-weight: bold; display: -webkit-box; -webkit-line-clamp: ${is100x100 ? '3' : '3'}; -webkit-box-orient: vertical; overflow: hidden; text-align: right; word-break: break-word; align-self: center;">
+                  ${notesContent}
                 </div>
               </div>
 
               <!-- Row 4: Bottom Barcode -->
-              <div class="bottom-barcode-row" style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: auto; padding-top: 5px;">
+              <div class="bottom-barcode-row" style="display: flex; justify-content: space-between; align-items: center; margin-top: ${is100x100 ? 'auto' : 'auto'}; margin-bottom: ${is100x100 ? '4mm' : '0'}; padding-top: ${is100x100 ? '2px' : '5px'};">
                 <div style="text-align: center;">
-                  <svg class="linear-barcode" data-value="${orderId}" style="width: 130px; height: 45px;"></svg>
+                  <svg class="linear-barcode" data-value="${orderId}" style="width: ${is100x100 ? '125px' : '130px'}; height: ${is100x100 ? '35px' : '45px'};"></svg>
                 </div>
-                <div style="font-weight: bold; font-size: 14pt;">${index + 1}</div>
-                <div style="display: flex; align-items: center; gap: 8px;">
-                  <div style="text-align: right; font-weight: bold; font-size: 8pt; line-height: 1.2;">قابل للكسر<br>تعامل بعناية</div>
-                  <div style="width: 2px; height: 25px; background-color: #000;"></div>
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <div style="font-weight: 900; font-size: ${is100x100 ? '13pt' : '14pt'}; border: 1.5px solid #000; border-radius: 4px; padding: 1px 8px; line-height: 1.1; min-width: 28px; text-align: center;">${index + 1}</div>
+                <div style="display: flex; align-items: center; gap: ${is100x100 ? '6px' : '8px'};">
+                  <div style="text-align: right; font-weight: bold; font-size: ${is100x100 ? '7.2pt' : '8pt'}; line-height: 1.15;">قابل للكسر<br>تعامل بعناية</div>
+                  <div style="width: 2px; height: ${is100x100 ? '18px' : '25px'}; background-color: #000;"></div>
+                  <svg width="${is100x100 ? '18' : '24'}" height="${is100x100 ? '18' : '24'}" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M8 22h8"></path>
                     <path d="M12 15v7"></path>
                     <path d="M8 3h8"></path>
@@ -3635,9 +4082,19 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               </div>
             </div>
           `;
-        }).join('')}
+    }).join('')}
         <script>
-          // Render QR Codes
+          // Render Spire QR Codes with high resolution, padding & crisp clarity
+          document.querySelectorAll('.spire-qr-canvas').forEach(canvas => {
+            new QRious({
+              element: canvas,
+              value: canvas.getAttribute('data-value'),
+              size: 260,
+              padding: 12,
+              level: 'M'
+            });
+          });
+          // Render Default QR Codes
           document.querySelectorAll('.qr-code').forEach(canvas => {
             new QRious({
               element: canvas,
@@ -3659,15 +4116,16 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             }
           });
           // Render Linear Barcodes
+          const isCompact = ${size === '100x100' ? 'true' : 'false'};
           document.querySelectorAll('.linear-barcode').forEach(svg => {
             JsBarcode(svg, svg.getAttribute('data-value'), {
               format: "CODE128",
               displayValue: true,
-              fontSize: 14,
-              textMargin: 2,
+              fontSize: isCompact ? 10 : 14,
+              textMargin: isCompact ? 1 : 2,
               margin: 0,
-              width: 2,
-              height: 40
+              width: isCompact ? 1.5 : 2,
+              height: isCompact ? 20 : 40
             });
           });
 
@@ -3690,7 +4148,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   const handlePrintManifest = () => {
     const ordersToPrint = selectedOrders.length > 0 ? selectedOrders : filteredOrders;
-    
+
     if (ordersToPrint.length === 0) {
       setNotificationModal({ show: true, message: 'لا يوجد طلبات لطباعتها في الكشف' });
       return;
@@ -3833,13 +4291,13 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           </thead>
           <tbody>
             ${ordersToPrint.map((order, idx) => {
-              const orderId = order.orderNumber || order.id.slice(-10).toUpperCase();
-              const itemsList = order.items && order.items.length > 0 
-                ? order.items.map((item: any) => `<div style="text-align: right; margin-bottom: 2px;">- ${item.productName || 'صنف غير معروف'} (${item.quantity || 1})</div>`).join('') 
-                : '---';
-              const statusLabel = statusMap[order.status]?.label || 'قيد الانتظار';
-              
-              return `
+      const orderId = order.orderNumber || order.id.slice(-10).toUpperCase();
+      const itemsList = order.items && order.items.length > 0
+        ? order.items.map((item: any) => `<div style="text-align: right; margin-bottom: 2px;">- ${item.productName || 'صنف غير معروف'} (${item.quantity || 1})</div>`).join('')
+        : '---';
+      const statusLabel = statusMap[order.status]?.label || 'قيد الانتظار';
+
+      return `
               <tr>
                 <td>${idx + 1}</td>
                 <td>
@@ -3858,7 +4316,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                 <td style="font-size: 11pt; font-weight: bold;">${statusLabel}</td>
               </tr>
               `;
-            }).join('')}
+    }).join('')}
           </tbody>
         </table>
 
@@ -3887,6 +4345,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
     if (visibleColumns.governorate) w += columnWidths.governorate || 120;
     if (visibleColumns.phone) w += columnWidths.phone || 130;
     if (visibleColumns.phone2) w += columnWidths.phone2 || 130;
+    if (visibleColumns.quantity) w += columnWidths.quantity || 80;
     if (visibleColumns.totalAmount) w += columnWidths.totalAmount || 130;
     if (visibleColumns.deliveryCost) w += columnWidths.deliveryCost || 130;
     if (visibleColumns.netAmount) w += columnWidths.netAmount || 130;
@@ -3901,18 +4360,18 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
   return (
     <div className={styles.container}>
-      <div 
-        ref={dragLineRef} 
-        style={{ 
-          display: 'none', 
-          position: 'fixed', 
-          top: 0, 
-          bottom: 0, 
-          width: '2px', 
-          backgroundColor: 'var(--primary)', 
-          zIndex: 9999, 
-          pointerEvents: 'none' 
-        }} 
+      <div
+        ref={dragLineRef}
+        style={{
+          display: 'none',
+          position: 'fixed',
+          top: 0,
+          bottom: 0,
+          width: '2px',
+          backgroundColor: 'var(--primary)',
+          zIndex: 9999,
+          pointerEvents: 'none'
+        }}
       />
       {/* Header Area */}
       <div className={styles.header}>
@@ -3920,27 +4379,27 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           <span className={styles.titleIcon}>📦</span>
           الطلبات
         </div>
-        
+
         <div className={styles.headerActions}>
-          <DateRangePicker 
-            initialPreset={dateFilter} 
+          <DateRangePicker
+            initialPreset={dateFilter}
             onApply={(val: string) => {
               setDateFilter(val);
               setShowArchivedInFilter(false);
-            }} 
+            }}
             onApplyWithArchived={(val: string) => {
               setDateFilter(val);
               setShowArchivedInFilter(true);
             }}
           />
-          
-          
+
+
           {selectedOrderIds.length > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', backgroundColor: 'var(--surface)', border: '1px solid rgba(139, 92, 246, 0.3)', padding: '0.5rem 1rem', borderRadius: '0.6rem' }}>
-              <span style={{color: 'var(--primary)', fontWeight: 'bold', fontSize: '1.1rem'}}>حالة الطلبات:</span>
-              <select 
+              <span style={{ color: 'var(--primary)', fontWeight: 'bold', fontSize: '1.1rem' }}>حالة الطلبات:</span>
+              <select
                 style={{
-                  backgroundColor: 'var(--background)', color: 'var(--text-main)', border: '1px solid var(--border)', 
+                  backgroundColor: 'var(--background)', color: 'var(--text-main)', border: '1px solid var(--border)',
                   padding: '0.4rem 0.8rem', borderRadius: '6px', outline: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '1.1rem'
                 }}
                 value={bulkStatusValue}
@@ -3949,39 +4408,39 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   handleStatusChangeRequest(newStatus, selectedOrderIds);
                 }}
               >
-                <option value="" disabled style={{color: 'var(--text-muted)', backgroundColor: 'var(--surface)', fontSize: '1.1rem', padding: '0.5rem'}}>اختر الحالة...</option>
+                <option value="" disabled style={{ color: 'var(--text-muted)', backgroundColor: 'var(--surface)', fontSize: '1.1rem', padding: '0.5rem' }}>اختر الحالة...</option>
                 {statusGroups.map((group, idx) => (
-                  <optgroup key={idx} label={group.label} style={{backgroundColor: 'var(--surface-hover)', color: 'var(--primary)', fontStyle: 'normal'}}>
+                  <optgroup key={idx} label={group.label} style={{ backgroundColor: 'var(--surface-hover)', color: 'var(--primary)', fontStyle: 'normal' }}>
                     {group.keys.map(key => {
                       const info = statusMap[key];
                       if (!info || key === 'returned_warehouse' || key === 'delivered_settled' || key === 'partial_settled') return null;
                       return (
-                        <option key={key} value={key} disabled={key === 'shipped' || key === 'ofd'} style={{color: info.color, backgroundColor: 'var(--surface)', textAlign: 'right', fontSize: '1.1rem', padding: '0.5rem', fontWeight: 'bold'}}>
+                        <option key={key} value={key} disabled={key === 'shipped' || key === 'ofd'} style={{ color: info.color, backgroundColor: 'var(--surface)', textAlign: 'right', fontSize: '1.1rem', padding: '0.5rem', fontWeight: 'bold' }}>
                           {info.label} {(key === 'shipped' || key === 'ofd') ? '(استخدم الترحيل)' : ''}
                         </option>
                       );
                     })}
                   </optgroup>
                 ))}
-                                    </select>
-                    </div>
+              </select>
+            </div>
           )}
 
           {hasAnyBulkAction && (
             <div className={styles.dropdownContainer} ref={bulkActionsRef}>
-              <button 
-                className={styles.bulkTriggerButton} 
+              <button
+                className={styles.bulkTriggerButton}
                 onClick={() => setShowBulkDropdown(!showBulkDropdown)}
               >
                 <span>⚡ العمليات الجماعية</span>
                 <span className={styles.bulkBadge}>{selectedOrderIds.length}</span>
                 <span className={styles.bulkArrow}>{showBulkDropdown ? '▲' : '▼'}</span>
               </button>
-              
+
               {showBulkDropdown && (
                 <div className={styles.bulkDropdownMenu}>
                   {canTransfer && (
-                    <button 
+                    <button
                       className={styles.bulkDropdownItem}
                       onClick={() => {
                         setShowBulkDropdown(false);
@@ -3994,7 +4453,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   )}
 
                   {canArchive && (
-                    <button 
+                    <button
                       className={styles.bulkDropdownItem}
                       onClick={() => {
                         setShowBulkDropdown(false);
@@ -4006,7 +4465,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                     </button>
                   )}
                   {canReceiveToWarehouse && (
-                    <button 
+                    <button
                       className={styles.bulkDropdownItem}
                       onClick={() => {
                         setShowBulkDropdown(false);
@@ -4019,7 +4478,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   )}
 
                   {canConfirmReturn && (
-                    <button 
+                    <button
                       className={styles.bulkDropdownItem}
                       onClick={() => {
                         setShowBulkDropdown(false);
@@ -4032,7 +4491,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   )}
 
                   {canRestore && (
-                    <button 
+                    <button
                       className={styles.bulkDropdownItem}
                       onClick={() => {
                         setShowBulkDropdown(false);
@@ -4049,7 +4508,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   )}
 
                   {canDelete && isAdmin && (
-                    <button 
+                    <button
                       className={`${styles.bulkDropdownItem} ${styles.bulkDropdownItemDanger}`}
                       onClick={() => {
                         setShowBulkDropdown(false);
@@ -4062,7 +4521,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   )}
 
                   {canDeletePermanent && isAdmin && (
-                    <button 
+                    <button
                       className={`${styles.bulkDropdownItem} ${styles.bulkDropdownItemDanger}`}
                       onClick={() => {
                         setShowBulkDropdown(false);
@@ -4162,7 +4621,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
       {/* Tabs Section */}
       <div className={styles.tabsContainer}>
-        <button 
+        <button
           className={`${styles.tabButton} ${activeTab === 'all' ? styles.tabButtonActive : ''}`}
           onClick={() => setActiveTab('all')}
         >
@@ -4171,27 +4630,27 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             <span className={styles.badgeGreen}>{activeOrders.length}</span>
           )}
         </button>
-        <button 
+        <button
           className={`${styles.tabButton} ${activeTab === 'landing_pages' ? styles.tabButtonActive : ''}`}
           onClick={() => setActiveTab('landing_pages')}
-          
+
         >
           طلبات صفحات الهبوط
           {landingPageOrdersList.length > 0 && (
             <span className={styles.badge} style={{ backgroundColor: '#8b5cf6' }}>{landingPageOrdersList.length}</span>
           )}
         </button>
-        <button 
+        <button
           className={`${styles.tabButton} ${activeTab === 'discrepancies' ? styles.tabButtonActive : ''}`}
           onClick={() => setActiveTab('discrepancies')}
-          
+
         >
           الطلبات غير المتطابقة
           {discrepancyOrdersList.length > 0 && (
             <span className={styles.badge} style={{ backgroundColor: '#ef4444' }}>{discrepancyOrdersList.length}</span>
           )}
         </button>
-        <button 
+        <button
           className={`${styles.tabButton} ${activeTab === 'returned' ? styles.tabButtonActive : ''}`}
           onClick={() => setActiveTab('returned')}
         >
@@ -4200,7 +4659,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             <span className={styles.badge} style={{ backgroundColor: '#f97316' }}>{returnedOrdersList.length}</span>
           )}
         </button>
-        <button 
+        <button
           className={`${styles.tabButton} ${activeTab === 'returned_warehouse' ? styles.tabButtonActive : ''}`}
           onClick={() => setActiveTab('returned_warehouse')}
         >
@@ -4209,7 +4668,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             <span className={styles.badge} style={{ backgroundColor: 'var(--primary)' }}>{returnedWarehouseList.length}</span>
           )}
         </button>
-        <button 
+        <button
           className={`${styles.tabButton} ${activeTab === 'duplicates' ? styles.tabButtonActive : ''}`}
           onClick={() => setActiveTab('duplicates')}
         >
@@ -4218,16 +4677,16 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             <span className={styles.badge}>{duplicateOrdersList.length}</span>
           )}
         </button>
-        <button 
+        <button
           className={`${styles.tabButton} ${activeTab === 'archived' ? styles.tabButtonActive : ''}`}
           onClick={() => setActiveTab('archived')}
         >
           الطلبات المؤرشفة
         </button>
-        <button 
+        <button
           className={`${styles.tabButton} ${activeTab === 'returns_archive' ? styles.tabButtonActive : ''}`}
           onClick={() => setActiveTab('returns_archive')}
-          
+
         >
           سجل استلام الراجعات
         </button>
@@ -4287,12 +4746,12 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               {baseList.length}
             </span>
           </button>
-          
+
           {Object.entries(statusMap).map(([statusKey, info]) => {
             const count = statusCounts[statusKey] || 0;
             const isActive = selectedStatus === statusKey;
             if (count === 0 && !isActive) return null;
-            
+
             return (
               <button
                 key={statusKey}
@@ -4354,7 +4813,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           fontSize: '0.95rem'
         }}>
           <span>📌 يتم الآن عرض الطلبات المحددة بالقائمة فقط ({filteredOrders.length} طلب)</span>
-          <button 
+          <button
             onClick={() => setIsolatedOrderIds([])}
             style={{
               backgroundColor: '#f59e0b',
@@ -4410,7 +4869,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               </span>
             )}
           </div>
-          <button 
+          <button
             onClick={() => {
               setFilterByProduct([]);
               setFilterByPage([]);
@@ -4437,8 +4896,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         <div className={styles.controlsLeft}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-muted)', marginLeft: '1rem' }}>
             <span>أظهر</span>
-            <select 
-              value={itemsPerPage} 
+            <select
+              value={itemsPerPage}
               onChange={(e) => { setItemsPerPage(Number(e.target.value)); setCurrentPage(1); }}
               className={styles.colFilterInput}
               style={{ width: '70px', textAlign: 'center', padding: '0.3rem', backgroundColor: 'var(--surface)' }}
@@ -4456,15 +4915,15 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input 
-              type="text" 
-              placeholder="البحث في كل الحقول..." 
-              className={styles.neonSearchInput} 
+            <input
+              type="text"
+              placeholder="البحث في كل الحقول..."
+              className={styles.neonSearchInput}
               style={{ paddingLeft: '3.5rem', paddingRight: '1rem' }}
               value={globalSearch}
               onChange={(e) => setGlobalSearch(e.target.value)}
             />
-            <button 
+            <button
               onClick={() => {
                 setIsBarcodeMode(!isBarcodeMode);
                 if (!isBarcodeMode) {
@@ -4491,7 +4950,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             >
               🏷️
             </button>
-            <button 
+            <button
               onClick={() => setShowBulkSelectModal(true)}
               style={{
                 position: 'absolute',
@@ -4515,8 +4974,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           </div>
         </div>
         <div className={styles.controlsRight}>
-          <button 
-            className={styles.controlButton} 
+          <button
+            className={styles.controlButton}
             onClick={() => {
               setRefreshKey(prev => prev + 1);
               setSelectedOrderIds([]);
@@ -4529,7 +4988,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               setFilterByMainCat([]);
               setCurrentPage(1);
               const resetFilters = {
-                id: '', customerName: '', governorate: '', phone: '', phone2: '', totalAmount: '',
+                id: '', customerName: '', governorate: '', phone: '', phone2: '', quantity: '', totalAmount: '',
                 deliveryCost: '', netAmount: '', notes: '', status: '', addDate: '',
                 addTime: '', employeeName: '', bookingEmployeeName: '', shippingCompany: ''
               };
@@ -4539,14 +4998,14 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           >
             تحديث 🔄
           </button>
-          <button 
-            className={styles.controlButton} 
+          <button
+            className={styles.controlButton}
             onClick={async () => {
               try {
                 // Filter active orders from the local state
                 const activeStatuses = ['shipped', 'ofd', 'postponed'];
                 const activeOrders = orders.filter(o => activeStatuses.includes(o.status));
-                
+
                 if (activeOrders.length === 0) {
                   setNotificationModal({ show: true, message: 'ℹ️ لا توجد طلبات نشطة للمزامنة' });
                   return;
@@ -4554,11 +5013,11 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
                 // Prepare shipment numbers and map
                 const shipmentsToQuery = activeOrders.map(o => o.shipmentNumber || o.orderNumber || o.id).filter(Boolean);
-                
-                const res = await fetch('/api/orders/sync-jenni', { 
+
+                const res = await fetch('/api/orders/sync-jenni', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ 
+                  body: JSON.stringify({
                     userId: auth.currentUser?.uid,
                     shipmentNumbers: shipmentsToQuery
                   })
@@ -4573,7 +5032,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                 if (data.updates && data.updates.length > 0) {
                   let updatedCount = 0;
                   const batch = writeBatch(db);
-                  
+
                   for (const update of data.updates) {
                     const localOrder = activeOrders.find(o => (o.shipmentNumber || o.orderNumber || o.id) === update.shipmentNumber);
                     if (localOrder) {
@@ -4584,7 +5043,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                       const detailsChanged = localOrder.deliveryStatus !== update.deliveryStatus || localOrder.deliveryNote !== (update.deliveryNote || '');
 
                       if (statusChanged || missingIds || detailsChanged) {
-                        const orderRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders', localOrder.id);
+                        const orderRef = doc(db, 'users', activeUid, 'orders', localOrder.id);
                         batch.update(orderRef, {
                           status: targetStatus,
                           deliveryStatus: update.deliveryStatus,
@@ -4593,7 +5052,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                           jenniShipmentId: update.jenniShipmentId,
                           updatedAt: new Date()
                         });
-                        
+
                         const company = localOrder.shippingCompany || 'شركة التوصيل';
                         const targetStatusLabel = statusMap[targetStatus]?.label || targetStatus;
                         let syncLogMsg = `تحديث تلقائي من شركة التوصيل (${company})`;
@@ -4607,12 +5066,12 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                           syncLogMsg += ` • ملاحظة المندوب: "${update.deliveryNote}"`;
                         }
                         addLogToBatch(batch, localOrder.id, `تحديث تلقائي (${company})`, syncLogMsg);
-                        
+
                         updatedCount++;
                       }
                     }
                   }
-                  
+
                   if (updatedCount > 0) {
                     await batch.commit();
                   }
@@ -4630,37 +5089,52 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           </button>
           <button className={styles.controlButton} onClick={handlePrintManifest}>طباعة كشف (قائمة)</button>
           <div style={{ position: 'relative' }} ref={printDropdownRef}>
-            <button 
-              className={styles.controlButton} 
+            <button
+              className={styles.controlButton}
               onClick={() => setShowPrintDropdown(!showPrintDropdown)}
             >
               طباعة ملصق 🖨️ ▾
             </button>
             {showPrintDropdown && (
-              <div style={{ 
-                position: 'absolute', top: '100%', right: 0, zIndex: 60, minWidth: '150px',
-                backgroundColor: 'var(--background)', border: '1px solid var(--border)', 
-                borderRadius: '8px', padding: '0.5rem', boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
+              <div style={{
+                position: 'absolute', top: '100%', right: 0, zIndex: 60, minWidth: '225px',
+                backgroundColor: 'var(--background)', border: '1px solid var(--border)',
+                borderRadius: '8px', padding: '0.5rem', boxShadow: '0 8px 16px rgba(0,0,0,0.25)',
                 display: 'flex', flexDirection: 'column', gap: '5px'
               }}>
-                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right' }} onClick={() => { setPrintModalState({show: true, size: '100x150'}); setShowPrintDropdown(false); }}>🖨️ قياس 100x150</button>
-                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right', backgroundColor: '#475569' }} onClick={() => { setPrintModalState({show: true, size: '80x120'}); setShowPrintDropdown(false); }}>🖨️ قياس 80x120</button>
-                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right', backgroundColor: '#64748b' }} onClick={() => { setPrintModalState({show: true, size: '100x100'}); setShowPrintDropdown(false); }}>🖨️ قياس 100x100</button>
+                <button
+                  className={styles.controlButton}
+                  style={{ width: '100%', textAlign: 'right', backgroundColor: '#0284c7', color: '#fff', fontWeight: 'bold' }}
+                  onClick={() => { setPrintModalState({ show: true, size: '100x100', template: 'spire' }); setShowPrintDropdown(false); }}
+                >
+                  ⚡ وصل سبير (SPIRE) 100x100
+                </button>
+                <button
+                  className={styles.controlButton}
+                  style={{ width: '100%', textAlign: 'right', backgroundColor: '#0369a1', color: '#fff' }}
+                  onClick={() => { setPrintModalState({ show: true, size: '100x150', template: 'spire' }); setShowPrintDropdown(false); }}
+                >
+                  ⚡ وصل سبير (SPIRE) 100x150
+                </button>
+                <div style={{ height: '1px', backgroundColor: 'var(--border)', margin: '4px 0' }} />
+                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right' }} onClick={() => { setPrintModalState({ show: true, size: '100x150', template: 'default' }); setShowPrintDropdown(false); }}>🖨️ وصل الوساطة 100x150</button>
+                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right', backgroundColor: '#475569' }} onClick={() => { setPrintModalState({ show: true, size: '80x120', template: 'default' }); setShowPrintDropdown(false); }}>🖨️ وصل الوساطة 80x120</button>
+                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right', backgroundColor: '#64748b' }} onClick={() => { setPrintModalState({ show: true, size: '100x100', template: 'default' }); setShowPrintDropdown(false); }}>🖨️ وصل الوساطة 100x100</button>
               </div>
             )}
           </div>
           <div style={{ position: 'relative' }} ref={exportDropdownRef}>
-            <button 
-              className={styles.controlButton} 
+            <button
+              className={styles.controlButton}
               style={{ backgroundColor: 'rgba(139, 92, 246, 0.15)', color: '#c4b5fd', border: '1px solid #8b5cf6' }}
               onClick={() => setShowExportDropdown(!showExportDropdown)}
             >
               تصدير Excel 📊 ▾
             </button>
             {showExportDropdown && (
-              <div style={{ 
+              <div style={{
                 position: 'absolute', top: '100%', right: 0, zIndex: 60, minWidth: '160px',
-                backgroundColor: 'var(--background)', border: '1px solid var(--border)', 
+                backgroundColor: 'var(--background)', border: '1px solid var(--border)',
                 borderRadius: '8px', padding: '0.5rem', boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
                 display: 'flex', flexDirection: 'column', gap: '5px'
               }}>
@@ -4676,17 +5150,17 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             <span>📥 استيراد Excel / إدخال طلبات</span>
           </Link>
           <div style={{ position: 'relative' }} ref={columnVisibilityRef}>
-            <button 
-              className={styles.controlButton} 
+            <button
+              className={styles.controlButton}
               style={{ backgroundColor: 'rgba(139, 92, 246, 0.15)', color: 'var(--primary)' }}
               onClick={() => setShowColumnVisibilityDropdown(!showColumnVisibilityDropdown)}
             >
               عرض الأعمدة 👁️
             </button>
             {showColumnVisibilityDropdown && (
-              <div style={{ 
+              <div style={{
                 position: 'absolute', top: '100%', right: 0, zIndex: 60, minWidth: '200px',
-                backgroundColor: 'var(--surface)', border: '1px solid var(--border)', 
+                backgroundColor: 'var(--surface)', border: '1px solid var(--border)',
                 borderRadius: '6px', marginTop: '4px', padding: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.3rem',
                 boxShadow: '0 8px 24px rgba(0,0,0,0.6)'
               }}>
@@ -4699,6 +5173,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   { key: 'governorate', label: 'المحافظة' },
                   { key: 'phone', label: 'الهاتف' },
                   { key: 'phone2', label: 'رقم الهاتف الثاني' },
+                  { key: 'quantity', label: 'العدد' },
                   { key: 'totalAmount', label: 'المبلغ الكلي' },
                   { key: 'deliveryCost', label: 'أجرة التوصيل' },
                   { key: 'netAmount', label: 'المبلغ الصافي' },
@@ -4709,10 +5184,10 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   { key: 'shippingCompany', label: 'شركة الشحن' }
                 ].map(col => (
                   <label key={col.key} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', padding: '0.3rem', borderRadius: '4px', backgroundColor: visibleColumns[col.key] ? 'rgba(59, 130, 246, 0.1)' : 'transparent' }}>
-                    <input 
-                      type="checkbox" 
-                      checked={visibleColumns[col.key]} 
-                      onChange={() => toggleColumnVisibility(col.key)} 
+                    <input
+                      type="checkbox"
+                      checked={visibleColumns[col.key]}
+                      onChange={() => toggleColumnVisibility(col.key)}
                       style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }}
                     />
                     <span style={{ fontSize: '0.85rem', color: 'var(--text-main)' }}>{col.label}</span>
@@ -4724,728 +5199,760 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         </div>
       </div>
 
-      
-    
-    
-    
-    {/* Advanced Filters Row - MultiSelect */}
-    <div style={{ display: 'flex', gap: '1.5rem', padding: '0.8rem 1.5rem', flexWrap: 'wrap', backgroundColor: 'var(--surface)', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-      
-      {/* Pages MultiSelect */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', position: 'relative' }}>
-        <span style={{color: 'var(--text-muted)', fontSize: '0.95rem', fontWeight: 'bold'}}>البيج:</span>
-        <button 
-          onClick={() => setOpenFilterDropdown(openFilterDropdown === 'page' ? null : 'page')}
-          style={{ padding: '0.5rem 1rem', borderRadius: '10px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-main)', fontSize: '0.95rem', cursor: 'pointer', minWidth: '160px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>{filterByPage.length === 0 ? 'الكل' : 'محدد (' + filterByPage.length + ')'}</span>
-          <span style={{ fontSize: '0.8rem', marginLeft: '0.5rem' }}>▼</span>
-        </button>
-        {openFilterDropdown === 'page' && (
-          <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: '0.5rem', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.15)', zIndex: 100, minWidth: '220px', maxHeight: '350px', overflowY: 'auto', padding: '0.5rem' }}>
-            <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-              <button onClick={() => { setFilterByPage(pagesDb.map(p => p.id)); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#3b82f6', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>تحديد الكل</button>
-              <button onClick={() => { setFilterByPage([]); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>إلغاء</button>
-            </div>
-            
-            <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)' }}>
-              <input type="text" autoFocus placeholder="بحث عن بيج..." value={pageSearchTerm} onChange={e => setPageSearchTerm(e.target.value)} style={{ width: '100%', padding: '0.4rem', borderRadius: '4px', border: '1px solid var(--border)', backgroundColor: 'var(--bg-body)', color: 'var(--text-main)' }} />
-            </div>
-            {pagesDb.filter(p => p.name && p.name.toLowerCase().includes(pageSearchTerm.toLowerCase())).map(p => (
-              <label key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.5rem', cursor: 'pointer', borderRadius: '6px', transition: 'background 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor='var(--bg-card)'} onMouseOut={e => e.currentTarget.style.backgroundColor='transparent'}>
-                <input type="checkbox" checked={filterByPage.includes(p.id)} onChange={() => { setFilterByPage(prev => prev.includes(p.id) ? prev.filter(id => id !== p.id) : [...prev, p.id]); setCurrentPage(1); }} style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }} />
-                <span style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>{p.name}</span>
-              </label>
-            ))}
-          </div>
-        )}
-      </div>
 
-      {/* MainCat (categoriesDb) -> Now Labeled "الفئة" MultiSelect */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', position: 'relative' }}>
-        <span style={{color: 'var(--text-muted)', fontSize: '0.95rem', fontWeight: 'bold'}}>الفئة:</span>
-        <button 
-          onClick={() => setOpenFilterDropdown(openFilterDropdown === 'mainCat' ? null : 'mainCat')}
-          style={{ padding: '0.5rem 1rem', borderRadius: '10px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-main)', fontSize: '0.95rem', cursor: 'pointer', minWidth: '160px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>{filterByMainCat.length === 0 ? 'الكل' : 'محدد (' + filterByMainCat.length + ')'}</span>
-          <span style={{ fontSize: '0.8rem', marginLeft: '0.5rem' }}>▼</span>
-        </button>
-        {openFilterDropdown === 'mainCat' && (
-          <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: '0.5rem', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.15)', zIndex: 100, minWidth: '220px', maxHeight: '350px', overflowY: 'auto', padding: '0.5rem' }}>
-            <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-              <button onClick={() => { setFilterByMainCat(categoriesDb.map(c => c.id)); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#3b82f6', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>تحديد الكل</button>
-              <button onClick={() => { setFilterByMainCat([]); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>إلغاء</button>
-            </div>
-            
-            <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)' }}>
-              <input type="text" autoFocus placeholder="بحث عن فئة..." value={mainCatSearchTerm} onChange={e => setMainCatSearchTerm(e.target.value)} style={{ width: '100%', padding: '0.4rem', borderRadius: '4px', border: '1px solid var(--border)', backgroundColor: 'var(--bg-body)', color: 'var(--text-main)' }} />
-            </div>
-            {categoriesDb.filter(c => c.name && c.name.toLowerCase().includes(mainCatSearchTerm.toLowerCase())).map(c => (
-              <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.5rem', cursor: 'pointer', borderRadius: '6px', transition: 'background 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor='var(--bg-card)'} onMouseOut={e => e.currentTarget.style.backgroundColor='transparent'}>
-                <input type="checkbox" checked={filterByMainCat.includes(c.id)} onChange={() => { setFilterByMainCat(prev => prev.includes(c.id) ? prev.filter(id => id !== c.id) : [...prev, c.id]); setCurrentPage(1); }} style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }} />
-                <span style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>{c.name}</span>
-              </label>
-            ))}
-          </div>
-        )}
-      </div>
 
-      {/* Product (baseProducts) -> Now Labeled "التصنيف" MultiSelect */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', position: 'relative' }}>
-        <span style={{color: 'var(--text-muted)', fontSize: '0.95rem', fontWeight: 'bold'}}>التصنيف:</span>
-        <button 
-          onClick={() => setOpenFilterDropdown(openFilterDropdown === 'product' ? null : 'product')}
-          style={{ padding: '0.5rem 1rem', borderRadius: '10px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-main)', fontSize: '0.95rem', cursor: 'pointer', minWidth: '160px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>{filterByProduct.length === 0 ? 'الكل' : 'محدد (' + filterByProduct.length + ')'}</span>
-          <span style={{ fontSize: '0.8rem', marginLeft: '0.5rem' }}>▼</span>
-        </button>
-        {openFilterDropdown === 'product' && (
-          <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: '0.5rem', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.15)', zIndex: 100, minWidth: '220px', maxHeight: '350px', overflowY: 'auto', padding: '0.5rem' }}>
-            <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-              <button onClick={() => { setFilterByProduct([...baseProducts, ...compositeProductsData].map(p => p.id)); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#3b82f6', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>تحديد الكل</button>
-              <button onClick={() => { setFilterByProduct([]); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>إلغاء</button>
+
+
+      {/* Advanced Filters Row - MultiSelect */}
+      <div style={{ display: 'flex', gap: '1.5rem', padding: '0.8rem 1.5rem', flexWrap: 'wrap', backgroundColor: 'var(--surface)', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
+
+        {/* Pages MultiSelect */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', position: 'relative' }}>
+          <span style={{ color: 'var(--text-muted)', fontSize: '0.95rem', fontWeight: 'bold' }}>البيج:</span>
+          <button
+            onClick={() => setOpenFilterDropdown(openFilterDropdown === 'page' ? null : 'page')}
+            style={{ padding: '0.5rem 1rem', borderRadius: '10px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-main)', fontSize: '0.95rem', cursor: 'pointer', minWidth: '160px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>{filterByPage.length === 0 ? 'الكل' : 'محدد (' + filterByPage.length + ')'}</span>
+            <span style={{ fontSize: '0.8rem', marginLeft: '0.5rem' }}>▼</span>
+          </button>
+          {openFilterDropdown === 'page' && (
+            <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: '0.5rem', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.15)', zIndex: 100, minWidth: '220px', maxHeight: '350px', overflowY: 'auto', padding: '0.5rem' }}>
+              <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                <button onClick={() => { setFilterByPage(pagesDb.map(p => p.id)); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#3b82f6', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>تحديد الكل</button>
+                <button onClick={() => { setFilterByPage([]); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>إلغاء</button>
+              </div>
+
+              <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)' }}>
+                <input type="text" autoFocus placeholder="بحث عن بيج..." value={pageSearchTerm} onChange={e => setPageSearchTerm(e.target.value)} style={{ width: '100%', padding: '0.4rem', borderRadius: '4px', border: '1px solid var(--border)', backgroundColor: 'var(--bg-body)', color: 'var(--text-main)' }} />
+              </div>
+              {pagesDb.filter(p => p.name && p.name.toLowerCase().includes(pageSearchTerm.toLowerCase())).map(p => (
+                <label key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.5rem', cursor: 'pointer', borderRadius: '6px', transition: 'background 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'var(--bg-card)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                  <input type="checkbox" checked={filterByPage.includes(p.id)} onChange={() => { setFilterByPage(prev => prev.includes(p.id) ? prev.filter(id => id !== p.id) : [...prev, p.id]); setCurrentPage(1); }} style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }} />
+                  <span style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>{p.name}</span>
+                </label>
+              ))}
             </div>
-            
-            <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)' }}>
-              <input type="text" autoFocus placeholder="بحث عن تصنيف..." value={productSearchTerm} onChange={e => setProductSearchTerm(e.target.value)} style={{ width: '100%', padding: '0.4rem', borderRadius: '4px', border: '1px solid var(--border)', backgroundColor: 'var(--bg-body)', color: 'var(--text-main)' }} />
+          )}
+        </div>
+
+        {/* MainCat (categoriesDb) -> Now Labeled "الفئة" MultiSelect */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', position: 'relative' }}>
+          <span style={{ color: 'var(--text-muted)', fontSize: '0.95rem', fontWeight: 'bold' }}>الفئة:</span>
+          <button
+            onClick={() => setOpenFilterDropdown(openFilterDropdown === 'mainCat' ? null : 'mainCat')}
+            style={{ padding: '0.5rem 1rem', borderRadius: '10px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-main)', fontSize: '0.95rem', cursor: 'pointer', minWidth: '160px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>{filterByMainCat.length === 0 ? 'الكل' : 'محدد (' + filterByMainCat.length + ')'}</span>
+            <span style={{ fontSize: '0.8rem', marginLeft: '0.5rem' }}>▼</span>
+          </button>
+          {openFilterDropdown === 'mainCat' && (
+            <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: '0.5rem', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.15)', zIndex: 100, minWidth: '220px', maxHeight: '350px', overflowY: 'auto', padding: '0.5rem' }}>
+              <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                <button onClick={() => { setFilterByMainCat(categoriesDb.map(c => c.id)); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#3b82f6', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>تحديد الكل</button>
+                <button onClick={() => { setFilterByMainCat([]); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>إلغاء</button>
+              </div>
+
+              <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)' }}>
+                <input type="text" autoFocus placeholder="بحث عن فئة..." value={mainCatSearchTerm} onChange={e => setMainCatSearchTerm(e.target.value)} style={{ width: '100%', padding: '0.4rem', borderRadius: '4px', border: '1px solid var(--border)', backgroundColor: 'var(--bg-body)', color: 'var(--text-main)' }} />
+              </div>
+              {categoriesDb.filter(c => c.name && c.name.toLowerCase().includes(mainCatSearchTerm.toLowerCase())).map(c => (
+                <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.5rem', cursor: 'pointer', borderRadius: '6px', transition: 'background 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'var(--bg-card)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                  <input type="checkbox" checked={filterByMainCat.includes(c.id)} onChange={() => { setFilterByMainCat(prev => prev.includes(c.id) ? prev.filter(id => id !== c.id) : [...prev, c.id]); setCurrentPage(1); }} style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }} />
+                  <span style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>{c.name}</span>
+                </label>
+              ))}
             </div>
-            {[...baseProducts, ...compositeProductsData].filter(p => p.name && p.name.toLowerCase().includes(productSearchTerm.toLowerCase())).map(p => (
-              <label key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.5rem', cursor: 'pointer', borderRadius: '6px', transition: 'background 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor='var(--bg-card)'} onMouseOut={e => e.currentTarget.style.backgroundColor='transparent'}>
-                <input type="checkbox" checked={filterByProduct.includes(p.id)} onChange={() => { setFilterByProduct(prev => prev.includes(p.id) ? prev.filter(id => id !== p.id) : [...prev, p.id]); setCurrentPage(1); }} style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }} />
-                <span style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>{p.name}</span>
-              </label>
-            ))}
-          </div>
-        )}
+          )}
+        </div>
+
+        {/* Product (baseProducts) -> Now Labeled "التصنيف" MultiSelect */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', position: 'relative' }}>
+          <span style={{ color: 'var(--text-muted)', fontSize: '0.95rem', fontWeight: 'bold' }}>التصنيف:</span>
+          <button
+            onClick={() => setOpenFilterDropdown(openFilterDropdown === 'product' ? null : 'product')}
+            style={{ padding: '0.5rem 1rem', borderRadius: '10px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-main)', fontSize: '0.95rem', cursor: 'pointer', minWidth: '160px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>{filterByProduct.length === 0 ? 'الكل' : 'محدد (' + filterByProduct.length + ')'}</span>
+            <span style={{ fontSize: '0.8rem', marginLeft: '0.5rem' }}>▼</span>
+          </button>
+          {openFilterDropdown === 'product' && (
+            <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: '0.5rem', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.15)', zIndex: 100, minWidth: '220px', maxHeight: '350px', overflowY: 'auto', padding: '0.5rem' }}>
+              <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                <button onClick={() => { setFilterByProduct([...baseProducts, ...compositeProductsData].map(p => p.id)); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#3b82f6', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>تحديد الكل</button>
+                <button onClick={() => { setFilterByProduct([]); setCurrentPage(1); }} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}>إلغاء</button>
+              </div>
+
+              <div style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)' }}>
+                <input type="text" autoFocus placeholder="بحث عن تصنيف..." value={productSearchTerm} onChange={e => setProductSearchTerm(e.target.value)} style={{ width: '100%', padding: '0.4rem', borderRadius: '4px', border: '1px solid var(--border)', backgroundColor: 'var(--bg-body)', color: 'var(--text-main)' }} />
+              </div>
+              {[...baseProducts, ...compositeProductsData].filter(p => p.name && p.name.toLowerCase().includes(productSearchTerm.toLowerCase())).map(p => (
+                <label key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.5rem', cursor: 'pointer', borderRadius: '6px', transition: 'background 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'var(--bg-card)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+                  <input type="checkbox" checked={filterByProduct.includes(p.id)} onChange={() => { setFilterByProduct(prev => prev.includes(p.id) ? prev.filter(id => id !== p.id) : [...prev, p.id]); setCurrentPage(1); }} style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }} />
+                  <span style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>{p.name}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
       {/* Data Table */}
       {activeTab !== 'returns_archive' && (
         <div className={styles.tableWrapper}>
-        <table className={styles.table} style={{ minWidth: '100%', width: calculateTableWidth() }}>
-          <thead>
-            <tr>
-              <th style={{ width: columnWidths.selection || 50, position: 'relative', verticalAlign: 'top' }}>
-                <div className={styles.checkboxContainer} style={{ marginTop: '0.5rem' }}>
-                  <input 
-                    type="checkbox" 
-                    className={styles.checkbox}
-                    checked={isAllSelected}
-                    onChange={toggleAllSelection}
-                  />
-                </div>
-                <div onMouseDown={(e) => handleResizeStart(e, 'selection')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'selection' ? '#3b82f6' : 'transparent' }}></div>
-              </th>
-              {visibleColumns.id && (
-                <th style={{ width: columnWidths.id || 110, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>المعرف</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.id} onChange={(e) => handleFilterChange('id', e.target.value)} />
+          <table className={styles.table} style={{ minWidth: '100%', width: calculateTableWidth() }}>
+            <thead>
+              <tr>
+                <th style={{ width: columnWidths.selection || 50, position: 'relative', verticalAlign: 'top' }}>
+                  <div className={styles.checkboxContainer} style={{ marginTop: '0.5rem' }}>
+                    <input
+                      type="checkbox"
+                      className={styles.checkbox}
+                      checked={isAllSelected}
+                      onChange={toggleAllSelection}
+                    />
                   </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'id')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'id' ? '#3b82f6' : 'transparent' }}></div>
+                  <div onMouseDown={(e) => handleResizeStart(e, 'selection')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'selection' ? '#3b82f6' : 'transparent' }}></div>
                 </th>
-              )}
-              {visibleColumns.employeeName && (
-                <th style={{ width: columnWidths.employeeName || 180, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>مستخدم النظام</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.employeeName} onChange={(e) => handleFilterChange('employeeName', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'employeeName')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'employeeName' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.governorate && (
-                <th style={{ width: columnWidths.governorate || 120, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>المحافظة</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.governorate} onChange={(e) => handleFilterChange('governorate', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'governorate')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'governorate' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.phone && (
-                <th style={{ width: columnWidths.phone || 130, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>الهاتف</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.phone} onChange={(e) => handleFilterChange('phone', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'phone')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'phone' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.phone2 && (
-                <th style={{ width: columnWidths.phone2 || 130, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>رقم الهاتف الثاني</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.phone2} onChange={(e) => handleFilterChange('phone2', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'phone2')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'phone2' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.totalAmount && (
-                <th style={{ width: columnWidths.totalAmount || 130, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>المبلغ الكلي</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.totalAmount} onChange={(e) => handleFilterChange('totalAmount', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'totalAmount')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'totalAmount' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.deliveryCost && (
-                <th style={{ width: columnWidths.deliveryCost || 130, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>أجرة التوصيل</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.deliveryCost} onChange={(e) => handleFilterChange('deliveryCost', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'deliveryCost')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'deliveryCost' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.netAmount && (
-                <th style={{ width: columnWidths.netAmount || 130, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>المبلغ الصافي</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.netAmount} onChange={(e) => handleFilterChange('netAmount', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'netAmount')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'netAmount' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.notes && (
-                <th style={{ width: columnWidths.notes || 250, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>الملاحظات</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.notes} onChange={(e) => handleFilterChange('notes', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'notes')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'notes' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.status && (
-                <th style={{ width: columnWidths.status || 180, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>الحالة</span>
-                    <div style={{ position: 'relative', width: '100%' }} ref={statusFilterRef}>
-                      <div 
-                        className={styles.colFilterInput} 
-                        style={{ padding: '0.4rem', cursor: 'pointer', backgroundColor: 'var(--surface)', color: 'var(--text-main)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '32px', userSelect: 'none' }}
-                        onClick={() => setShowStatusFilterDropdown(!showStatusFilterDropdown)}
-                      >
-                        <span style={{ fontSize: '0.85rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {columnFilters.status === '' ? 'الكل' : `${columnFilters.status.split(',').length} محدد`}
-                        </span>
-                        <span style={{ fontSize: '0.6rem' }}>▼</span>
-                      </div>
-                      {showStatusFilterDropdown && (
-                        <div style={{ 
-                          position: 'absolute', top: '100%', right: 0, zIndex: 50, minWidth: '220px',
-                          backgroundColor: 'var(--surface)', border: '1px solid var(--border)', 
-                          borderRadius: '6px', marginTop: '4px', maxHeight: '300px', overflowY: 'auto',
-                          boxShadow: '0 8px 24px rgba(0,0,0,0.6)', padding: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.3rem'
-                        }}>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', padding: '0.3rem', borderRadius: '4px', backgroundColor: columnFilters.status === '' ? 'rgba(59, 130, 246, 0.1)' : 'transparent' }} onClick={(e) => e.stopPropagation()}>
-                             <input 
-                                type="checkbox" 
-                                checked={columnFilters.status === ''} 
-                                onChange={() => handleFilterChange('status', '')} 
+                {visibleColumns.id && (
+                  <th style={{ width: columnWidths.id || 110, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>المعرف</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.id} onChange={(e) => handleFilterChange('id', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'id')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'id' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.employeeName && (
+                  <th style={{ width: columnWidths.employeeName || 180, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>مستخدم النظام</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.employeeName} onChange={(e) => handleFilterChange('employeeName', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'employeeName')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'employeeName' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.governorate && (
+                  <th style={{ width: columnWidths.governorate || 120, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>المحافظة</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.governorate} onChange={(e) => handleFilterChange('governorate', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'governorate')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'governorate' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.phone && (
+                  <th style={{ width: columnWidths.phone || 130, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>الهاتف</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.phone} onChange={(e) => handleFilterChange('phone', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'phone')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'phone' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.phone2 && (
+                  <th style={{ width: columnWidths.phone2 || 130, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>رقم الهاتف الثاني</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.phone2} onChange={(e) => handleFilterChange('phone2', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'phone2')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'phone2' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.quantity && (
+                  <th style={{ width: columnWidths.quantity || 80, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>العدد</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.quantity || ''} onChange={(e) => handleFilterChange('quantity', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'quantity')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'quantity' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.totalAmount && (
+                  <th style={{ width: columnWidths.totalAmount || 130, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>المبلغ الكلي</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.totalAmount} onChange={(e) => handleFilterChange('totalAmount', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'totalAmount')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'totalAmount' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.deliveryCost && (
+                  <th style={{ width: columnWidths.deliveryCost || 130, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>أجرة التوصيل</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.deliveryCost} onChange={(e) => handleFilterChange('deliveryCost', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'deliveryCost')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'deliveryCost' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.netAmount && (
+                  <th style={{ width: columnWidths.netAmount || 130, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>المبلغ الصافي</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.netAmount} onChange={(e) => handleFilterChange('netAmount', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'netAmount')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'netAmount' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.notes && (
+                  <th style={{ width: columnWidths.notes || 250, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>الملاحظات</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.notes} onChange={(e) => handleFilterChange('notes', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'notes')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'notes' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.status && (
+                  <th style={{ width: columnWidths.status || 180, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>الحالة</span>
+                      <div style={{ position: 'relative', width: '100%' }} ref={statusFilterRef}>
+                        <div
+                          className={styles.colFilterInput}
+                          style={{ padding: '0.4rem', cursor: 'pointer', backgroundColor: 'var(--surface)', color: 'var(--text-main)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '32px', userSelect: 'none' }}
+                          onClick={() => setShowStatusFilterDropdown(!showStatusFilterDropdown)}
+                        >
+                          <span style={{ fontSize: '0.85rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {columnFilters.status === '' ? 'الكل' : `${columnFilters.status.split(',').length} محدد`}
+                          </span>
+                          <span style={{ fontSize: '0.6rem' }}>▼</span>
+                        </div>
+                        {showStatusFilterDropdown && (
+                          <div style={{
+                            position: 'absolute', top: '100%', right: 0, zIndex: 50, minWidth: '220px',
+                            backgroundColor: 'var(--surface)', border: '1px solid var(--border)',
+                            borderRadius: '6px', marginTop: '4px', maxHeight: '300px', overflowY: 'auto',
+                            boxShadow: '0 8px 24px rgba(0,0,0,0.6)', padding: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.3rem'
+                          }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', padding: '0.3rem', borderRadius: '4px', backgroundColor: columnFilters.status === '' ? 'rgba(59, 130, 246, 0.1)' : 'transparent' }} onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={columnFilters.status === ''}
+                                onChange={() => handleFilterChange('status', '')}
                                 style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }}
                               />
                               <span style={{ fontSize: '0.85rem', color: 'var(--text-main)', fontWeight: 'bold' }}>تحديد الكل</span>
-                          </label>
-                          <div style={{ height: '1px', backgroundColor: 'rgba(255,255,255,0.1)', margin: '0.2rem 0' }}></div>
-                          {Object.entries(statusMap).map(([key, info]) => {
-                            const isChecked = (columnFilters.status ? columnFilters.status.split(',') : []).includes(key);
-                            return (
-                              <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', padding: '0.3rem', borderRadius: '4px', backgroundColor: isChecked ? 'rgba(59, 130, 246, 0.15)' : 'transparent' }} onClick={(e) => e.stopPropagation()}>
-                                <input 
-                                  type="checkbox" 
-                                  checked={isChecked} 
-                                  onChange={(e) => {
-                                    const currentArr = columnFilters.status ? columnFilters.status.split(',') : [];
-                                    let newArr;
-                                    if (e.target.checked) {
-                                      newArr = [...currentArr, key];
-                                    } else {
-                                      newArr = currentArr.filter(k => k !== key);
-                                    }
-                                    handleFilterChange('status', newArr.join(','));
-                                  }} 
-                                  style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }}
-                                />
-                                <span style={{ fontSize: '0.85rem', color: 'var(--text-main)' }}>{info.label} ({key})</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'status')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'status' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.addDate && (
-                <th style={{ width: columnWidths.addDate || 140, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>تاريخ الإضافة</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.addDate} onChange={(e) => handleFilterChange('addDate', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'addDate')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'addDate' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.bookingEmployeeName && (
-                <th style={{ width: columnWidths.bookingEmployeeName || 180, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>الموظف اللي حجز الطلب</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.bookingEmployeeName || ''} onChange={(e) => handleFilterChange('bookingEmployeeName', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'bookingEmployeeName')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'bookingEmployeeName' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              {visibleColumns.shippingCompany && (
-                <th style={{ width: columnWidths.shippingCompany || 140, position: 'relative' }}>
-                  <div className={styles.thContent}>
-                    <span>شركة الشحن</span>
-                    <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.shippingCompany || ''} onChange={(e) => handleFilterChange('shippingCompany', e.target.value)} />
-                  </div>
-                  <div onMouseDown={(e) => handleResizeStart(e, 'shippingCompany')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'shippingCompany' ? '#3b82f6' : 'transparent' }}></div>
-                </th>
-              )}
-              <th style={{ width: columnWidths.actions || 160, position: 'relative' }}>
-                <div className={styles.thContent}>
-                  <span>الإجراءات</span>
-                  <input type="text" className={styles.colFilterInput} disabled style={{ visibility: 'hidden' }} />
-                </div>
-                <div onMouseDown={(e) => handleResizeStart(e, 'actions')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'actions' ? '#3b82f6' : 'transparent' }}></div>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {paginatedOrders.length > 0 ? paginatedOrders.map((order) => {
-              const isSelected = selectedOrderIds.includes(order.id);
-              const isFullyLocked = false; 
-              const isDeleteLocked = false; 
-              
-              return (
-                <tr 
-                  key={order.id} 
-                  className={styles.tr}
-                  style={isSelected ? { backgroundColor: 'var(--surface-hover)' } : {}}
-                  onClick={() => toggleOrderSelection(order.id)}
-                >
-                  <td onClick={(e) => e.stopPropagation()}>
-                     <div className={styles.checkboxContainer}>
-                      <input 
-                        type="checkbox" 
-                        className={styles.checkbox}
-                        checked={isSelected}
-                        onChange={() => toggleOrderSelection(order.id)}
-                      />
-                    </div>
-                  </td>
-                  {visibleColumns.id && (
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem' }}>
-                        <div style={{ display: 'inline-block', background: 'var(--surface)', padding: '4px', borderRadius: '4px', overflow: 'hidden' }}>
-                          <QRCode value={String(order.order_id || order.id || '').slice(-6).toUpperCase()} size={40} />
-                          <div style={{ textAlign: 'center', fontSize: '10px', color: 'var(--text-main)', fontWeight: 'bold', marginTop: '2px' }}>
-                            {String(order.order_id || order.id || '').slice(-6).toUpperCase()}
-                          </div>
-                        </div>
-                        {order.isArchived && (
-                          <span style={{ backgroundColor: '#475569', color: '#f8fafc', padding: '0.1rem 0.5rem', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold' }}>
-                            📁 مؤرشف
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                  )}
-                  {visibleColumns.employeeName && (
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.9rem' }}>
-                        <span style={{ fontWeight: "600", color: "var(--primary)" }} title="مستخدم النظام">{order.employeeName || (isLandingPageOrder(order) ? 'صفحة الهبوط' : '---')}</span>
-                      </div>
-                    </td>
-                  )}
-                  {visibleColumns.governorate && <td>{order.governorate}</td>}
-                  {visibleColumns.phone && <td style={{ direction: 'ltr', textAlign: 'right' }}>{order.customerPhone || order.customer_phone || order.phone || order.phoneNumber || '-'}</td>}
-                  {visibleColumns.phone2 && <td style={{ direction: 'ltr', textAlign: 'right' }}>{order.customerPhone2 || order.customer_phone2 || order.phone2 || ''}</td>}
-                  {visibleColumns.totalAmount && (() => {
-                    const financials = getOrderFinancials(order);
-                    return (
-                      <td style={{ color: financials.isAdjusted ? '#10b981' : 'var(--primary)', fontWeight: "bold" }}>
-                        <div>{new Intl.NumberFormat('en-US').format(financials.currentTotal)} د.ع</div>
-                        {financials.isAdjusted && financials.oldTotal !== null && (
-                          <div style={{ marginTop: '2px' }}>
-                            <span style={{ fontSize: '0.75rem', color: '#ef4444', textDecoration: 'line-through', opacity: 0.85 }}>
-                              {new Intl.NumberFormat('en-US').format(financials.oldTotal)} د.ع
-                            </span>
-                          </div>
-                        )}
-                      </td>
-                    );
-                  })()}
-                  {visibleColumns.deliveryCost && (
-                    <td style={{ color: "var(--primary)", fontWeight: "bold", opacity: 0.8 }}>
-                      {order.deliveryCost ? `${new Intl.NumberFormat('en-US').format(order.deliveryCost)} د.ع` : '-'}
-                    </td>
-                  )}
-                  {visibleColumns.netAmount && (() => {
-                    const financials = getOrderFinancials(order);
-                    return (
-                      <td style={{ color: financials.isAdjusted ? '#10b981' : 'var(--primary)', fontWeight: "bold" }}>
-                        <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>
-                          {new Intl.NumberFormat('en-US').format(financials.currentNet)} د.ع
-                        </div>
-                        {financials.isAdjusted && financials.oldNet !== null && (
-                          <div style={{ marginTop: '3px', display: 'flex', flexDirection: 'column', gap: '2px', alignItems: 'center' }}>
-                            <span style={{ fontSize: '0.78rem', color: '#ef4444', textDecoration: 'line-through', opacity: 0.9 }}>
-                              {new Intl.NumberFormat('en-US').format(financials.oldNet)} د.ع
-                            </span>
-                            <span 
-                              title={`تم تعديل السعر: كان ${new Intl.NumberFormat('en-US').format(financials.oldNet)} د.ع وأصبح ${new Intl.NumberFormat('en-US').format(financials.currentNet)} د.ع`}
-                              style={{ 
-                                fontSize: '0.68rem', 
-                                color: '#f59e0b', 
-                                backgroundColor: 'rgba(245, 158, 11, 0.15)', 
-                                padding: '1px 6px', 
-                                borderRadius: '4px', 
-                                border: '1px solid rgba(245, 158, 11, 0.3)', 
-                                whiteSpace: 'nowrap',
-                                fontWeight: 'bold',
-                                cursor: 'default'
-                              }}
-                            >
-                              تعديل سعر
-                            </span>
-                          </div>
-                        )}
-                      </td>
-                    );
-                  })()}
-                  {visibleColumns.notes && <td>{order.notes || '-'}</td>}
-                  {visibleColumns.status && (
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-                      <select 
-                        style={{ 
-                          backgroundColor: statusMap[getStatusKey(order)]?.bg || 'rgba(148, 163, 184, 0.15)', 
-                          color: statusMap[getStatusKey(order)]?.color || '#94a3b8', 
-                          padding: '0.45rem 0.8rem', 
-                          borderRadius: '1.5rem', 
-                          fontSize: '1rem', 
-                          fontWeight: 'bold',
-                          border: '1px solid var(--border)',
-                          outline: 'none',
-                          cursor: 'pointer',
-                          appearance: 'none',
-                          textAlign: 'center',
-                          width: '100%'
-                        }}
-                        value={getStatusKey(order)}
-                        onChange={(e) => handleInlineStatusChange(order.id, order.status || 'pending', e.target.value)}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {statusGroups.map((group, idx) => (
-                          <optgroup key={idx} label={group.label} style={{backgroundColor: 'var(--surface-hover)', color: 'var(--primary)', fontStyle: 'normal'}}>
-                            {group.keys.map(key => {
-                              const info = statusMap[key];
-                              if (!info || (key === 'returned_warehouse' && order.status !== 'returned_warehouse') || key === 'delivered_settled' || key === 'partial_settled') return null;
+                            </label>
+                            <div style={{ height: '1px', backgroundColor: 'rgba(255,255,255,0.1)', margin: '0.2rem 0' }}></div>
+                            {Object.entries(statusMap).map(([key, info]) => {
+                              const isChecked = (columnFilters.status ? columnFilters.status.split(',') : []).includes(key);
                               return (
-                                <option key={key} value={key} disabled={key === 'shipped' || key === 'ofd'} style={{color: info.color, backgroundColor: 'var(--surface)', textAlign: 'right', fontSize: '1.1rem', padding: '0.5rem', fontWeight: 'bold'}}>
-                                  {info.label} {(key === 'shipped' || key === 'ofd') ? '(استخدم الترحيل)' : ''}
-                                </option>
+                                <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', padding: '0.3rem', borderRadius: '4px', backgroundColor: isChecked ? 'rgba(59, 130, 246, 0.15)' : 'transparent' }} onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={(e) => {
+                                      const currentArr = columnFilters.status ? columnFilters.status.split(',') : [];
+                                      let newArr;
+                                      if (e.target.checked) {
+                                        newArr = [...currentArr, key];
+                                      } else {
+                                        newArr = currentArr.filter(k => k !== key);
+                                      }
+                                      handleFilterChange('status', newArr.join(','));
+                                    }}
+                                    style={{ width: '16px', height: '16px', accentColor: '#3b82f6', cursor: 'pointer' }}
+                                  />
+                                  <span style={{ fontSize: '0.85rem', color: 'var(--text-main)' }}>{info.label} ({key})</span>
+                                </label>
                               );
                             })}
-                          </optgroup>
-                        ))}
-                                            </select>
-                      {order.paymentStatus === 'settled' ? (
-                         <div style={{ fontSize: '0.85rem', color: '#10b981', width: '100%', textAlign: 'center', marginTop: '2px', fontWeight: 'bold' }}>
-                           (تم المحاسبة)
-                         </div>
-                      ) : (
-                         <div style={{ fontSize: '0.85rem', color: '#ef4444', width: '100%', textAlign: 'center', marginTop: '2px', fontWeight: 'bold' }}>
-                           (لم تتم المحاسبة)
-                         </div>
-                      )}
-                      {order.returnBatchId && (
-                         <div style={{ fontSize: '0.85rem', color: '#a78bfa', width: '100%', textAlign: 'center', marginTop: '2px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
-                           <span>كشف: {order.returnBatchId}</span>
-                         </div>
-                      )}
-                      {order.paymentStatus === 'settled' && order.settlementStatementId && (
-                         <div style={{ fontSize: '0.85rem', color: '#10b981', width: '100%', textAlign: 'center', marginTop: '2px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
-                           <span>كشف المحاسبة: {order.settlementStatementId}</span>
-                         </div>
-                      )}
-                      {order.updatedBy === 'albarq_webhook' && (
-                         <div style={{ fontSize: '0.75rem', color: '#6366f1', width: '100%', textAlign: 'center', marginTop: '4px', fontWeight: 'bold' }}>
-                           تم التحديث من البرق
-                         </div>
-                      )}
-                      {order.updatedBy === 'jenni_webhook' && (
-                         <div style={{ fontSize: '0.75rem', color: '#ec4899', width: '100%', textAlign: 'center', marginTop: '4px', fontWeight: 'bold' }}>
-                           تم التحديث من جيني
-                         </div>
-                      )}
-                      {order.deliveryNote && (
-                         <div style={{ fontSize: '0.75rem', color: '#fcd34d', width: '100%', textAlign: 'center', marginTop: '4px', fontWeight: 'bold' }}>
-                           {order.deliveryNote}
-                         </div>
-                      )}
-                      {order.deliveryStatus && (
-                        <div style={{
-                          width: '100%',
-                          marginTop: '0.4rem',
-                          padding: '0.3rem 0.5rem',
-                          backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                          border: '1px solid rgba(59, 130, 246, 0.3)',
-                          borderRadius: '0.5rem',
-                          color: '#60a5fa',
-                          fontSize: '0.75rem',
-                          fontWeight: 'bold',
-                          textAlign: 'center',
-                          lineHeight: '1.4'
-                        }}>
-                          تحديث {order.shippingCompany || 'الشحن'}:
-                          <br />
-                          <span style={{ color: '#fff' }}>{order.deliveryStatus}</span>
-                        </div>
-                      )}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </td>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'status')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'status' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
                 )}
-                  {visibleColumns.addDate && (
+                {visibleColumns.addDate && (
+                  <th style={{ width: columnWidths.addDate || 140, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>تاريخ الإضافة</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.addDate} onChange={(e) => handleFilterChange('addDate', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'addDate')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'addDate' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.bookingEmployeeName && (
+                  <th style={{ width: columnWidths.bookingEmployeeName || 180, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>الموظف اللي حجز الطلب</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.bookingEmployeeName || ''} onChange={(e) => handleFilterChange('bookingEmployeeName', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'bookingEmployeeName')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'bookingEmployeeName' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                {visibleColumns.shippingCompany && (
+                  <th style={{ width: columnWidths.shippingCompany || 140, position: 'relative' }}>
+                    <div className={styles.thContent}>
+                      <span>شركة الشحن</span>
+                      <input type="text" className={styles.colFilterInput} placeholder="بحث..." value={columnFilters.shippingCompany || ''} onChange={(e) => handleFilterChange('shippingCompany', e.target.value)} />
+                    </div>
+                    <div onMouseDown={(e) => handleResizeStart(e, 'shippingCompany')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'shippingCompany' ? '#3b82f6' : 'transparent' }}></div>
+                  </th>
+                )}
+                <th style={{ width: columnWidths.actions || 160, position: 'relative' }}>
+                  <div className={styles.thContent}>
+                    <span>الإجراءات</span>
+                    <input type="text" className={styles.colFilterInput} disabled style={{ visibility: 'hidden' }} />
+                  </div>
+                  <div onMouseDown={(e) => handleResizeStart(e, 'actions')} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '5px', cursor: 'col-resize', zIndex: 10, backgroundColor: resizingCol === 'actions' ? '#3b82f6' : 'transparent' }}></div>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedOrders.length > 0 ? paginatedOrders.map((order) => {
+                const isSelected = selectedOrderIds.includes(order.id);
+                const isFullyLocked = false;
+                const isDeleteLocked = false;
+
+                return (
+                  <tr
+                    key={order.id}
+                    className={styles.tr}
+                    style={isSelected ? { backgroundColor: 'var(--surface-hover)' } : {}}
+                    onClick={() => toggleOrderSelection(order.id)}
+                  >
                     <td onClick={(e) => e.stopPropagation()}>
-                      <div style={{ display: 'flex', flexDirection: 'column', fontSize: '0.9rem' }}>
-                        <span>{order.addDate}</span>
-                        <span style={{ color: 'var(--text-muted)' }}>{order.addTime}</span>
+                      <div className={styles.checkboxContainer}>
+                        <input
+                          type="checkbox"
+                          className={styles.checkbox}
+                          checked={isSelected}
+                          onChange={() => toggleOrderSelection(order.id)}
+                        />
                       </div>
                     </td>
-                  )}
-                  {visibleColumns.bookingEmployeeName && (
+                    {visibleColumns.id && (
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem' }}>
+                          <div style={{ display: 'inline-block', background: 'var(--surface)', padding: '4px', borderRadius: '4px', overflow: 'hidden' }}>
+                            <QRCode value={String(order.order_id || order.id || '').slice(-6).toUpperCase()} size={40} />
+                            <div style={{ textAlign: 'center', fontSize: '10px', color: 'var(--text-main)', fontWeight: 'bold', marginTop: '2px' }}>
+                              {String(order.order_id || order.id || '').slice(-6).toUpperCase()}
+                            </div>
+                          </div>
+                          {order.isArchived && (
+                            <span style={{ backgroundColor: '#475569', color: '#f8fafc', padding: '0.1rem 0.5rem', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold' }}>
+                              📁 مؤرشف
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    )}
+                    {visibleColumns.employeeName && (
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.9rem' }}>
+                          <span style={{ fontWeight: "600", color: "var(--primary)" }} title="مستخدم النظام">{order.employeeName || (isLandingPageOrder(order) ? 'صفحة الهبوط' : '---')}</span>
+                        </div>
+                      </td>
+                    )}
+                    {visibleColumns.governorate && <td>{order.governorate}</td>}
+                    {visibleColumns.phone && <td style={{ direction: 'ltr', textAlign: 'right' }}>{order.customerPhone || order.customer_phone || order.phone || order.phoneNumber || '-'}</td>}
+                    {visibleColumns.phone2 && <td style={{ direction: 'ltr', textAlign: 'right' }}>{order.customerPhone2 || order.customer_phone2 || order.phone2 || ''}</td>}
+                    {visibleColumns.quantity && (() => {
+                      const orderQty = (order.items && order.items.length > 0)
+                        ? order.items.reduce((sum: number, it: any) => sum + (Number(it.quantity) || 1), 0)
+                        : (Number(order.totalQuantity) || Number(order.quantity) || 1);
+                      return (
+                        <td style={{ textAlign: 'center', fontWeight: 'bold' }}>
+                          <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            minWidth: '28px',
+                            padding: '2px 8px',
+                            borderRadius: '12px',
+                            backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                            color: '#3b82f6',
+                            fontSize: '0.95rem',
+                            border: '1px solid rgba(59, 130, 246, 0.2)'
+                          }}>
+                            {orderQty}
+                          </span>
+                        </td>
+                      );
+                    })()}
+                    {visibleColumns.totalAmount && (() => {
+                      const financials = getOrderFinancials(order);
+                      return (
+                        <td style={{ color: financials.isAdjusted ? '#10b981' : 'var(--primary)', fontWeight: "bold" }}>
+                          <div>{new Intl.NumberFormat('en-US').format(financials.currentTotal)} د.ع</div>
+                          {financials.isAdjusted && financials.oldTotal !== null && (
+                            <div style={{ marginTop: '2px' }}>
+                              <span style={{ fontSize: '0.75rem', color: '#ef4444', textDecoration: 'line-through', opacity: 0.85 }}>
+                                {new Intl.NumberFormat('en-US').format(financials.oldTotal)} د.ع
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })()}
+                    {visibleColumns.deliveryCost && (
+                      <td style={{ color: "var(--primary)", fontWeight: "bold", opacity: 0.8 }}>
+                        {order.deliveryCost ? `${new Intl.NumberFormat('en-US').format(order.deliveryCost)} د.ع` : '-'}
+                      </td>
+                    )}
+                    {visibleColumns.netAmount && (() => {
+                      const financials = getOrderFinancials(order);
+                      return (
+                        <td style={{ color: financials.isAdjusted ? '#10b981' : 'var(--primary)', fontWeight: "bold" }}>
+                          <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>
+                            {new Intl.NumberFormat('en-US').format(financials.currentNet)} د.ع
+                          </div>
+                          {financials.isAdjusted && financials.oldNet !== null && (
+                            <div style={{ marginTop: '3px', display: 'flex', flexDirection: 'column', gap: '2px', alignItems: 'center' }}>
+                              <span style={{ fontSize: '0.78rem', color: '#ef4444', textDecoration: 'line-through', opacity: 0.9 }}>
+                                {new Intl.NumberFormat('en-US').format(financials.oldNet)} د.ع
+                              </span>
+                              <span
+                                title={`تم تعديل السعر: كان ${new Intl.NumberFormat('en-US').format(financials.oldNet)} د.ع وأصبح ${new Intl.NumberFormat('en-US').format(financials.currentNet)} د.ع`}
+                                style={{
+                                  fontSize: '0.68rem',
+                                  color: '#f59e0b',
+                                  backgroundColor: 'rgba(245, 158, 11, 0.15)',
+                                  padding: '1px 6px',
+                                  borderRadius: '4px',
+                                  border: '1px solid rgba(245, 158, 11, 0.3)',
+                                  whiteSpace: 'nowrap',
+                                  fontWeight: 'bold',
+                                  cursor: 'default'
+                                }}
+                              >
+                                تعديل سعر
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })()}
+                    {visibleColumns.notes && <td>{order.notes || '-'}</td>}
+                    {visibleColumns.status && (
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <select
+                            style={{
+                              backgroundColor: statusMap[getStatusKey(order)]?.bg || 'rgba(148, 163, 184, 0.15)',
+                              color: statusMap[getStatusKey(order)]?.color || '#94a3b8',
+                              padding: '0.45rem 0.8rem',
+                              borderRadius: '1.5rem',
+                              fontSize: '1rem',
+                              fontWeight: 'bold',
+                              border: '1px solid var(--border)',
+                              outline: 'none',
+                              cursor: 'pointer',
+                              appearance: 'none',
+                              textAlign: 'center',
+                              width: '100%'
+                            }}
+                            value={getStatusKey(order)}
+                            onChange={(e) => handleInlineStatusChange(order.id, order.status || 'pending', e.target.value)}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {statusGroups.map((group, idx) => (
+                              <optgroup key={idx} label={group.label} style={{ backgroundColor: 'var(--surface-hover)', color: 'var(--primary)', fontStyle: 'normal' }}>
+                                {group.keys.map(key => {
+                                  const info = statusMap[key];
+                                  if (!info || (key === 'returned_warehouse' && order.status !== 'returned_warehouse') || key === 'delivered_settled' || key === 'partial_settled') return null;
+                                  return (
+                                    <option key={key} value={key} disabled={key === 'shipped' || key === 'ofd'} style={{ color: info.color, backgroundColor: 'var(--surface)', textAlign: 'right', fontSize: '1.1rem', padding: '0.5rem', fontWeight: 'bold' }}>
+                                      {info.label} {(key === 'shipped' || key === 'ofd') ? '(استخدم الترحيل)' : ''}
+                                    </option>
+                                  );
+                                })}
+                              </optgroup>
+                            ))}
+                          </select>
+                          {order.paymentStatus === 'settled' ? (
+                            <div style={{ fontSize: '0.85rem', color: '#10b981', width: '100%', textAlign: 'center', marginTop: '2px', fontWeight: 'bold' }}>
+                              (تم المحاسبة)
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: '0.85rem', color: '#ef4444', width: '100%', textAlign: 'center', marginTop: '2px', fontWeight: 'bold' }}>
+                              (لم تتم المحاسبة)
+                            </div>
+                          )}
+                          {order.returnBatchId && (
+                            <div style={{ fontSize: '0.85rem', color: '#a78bfa', width: '100%', textAlign: 'center', marginTop: '2px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                              <span>كشف: {order.returnBatchId}</span>
+                            </div>
+                          )}
+                          {order.paymentStatus === 'settled' && order.settlementStatementId && (
+                            <div style={{ fontSize: '0.85rem', color: '#10b981', width: '100%', textAlign: 'center', marginTop: '2px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                              <span>كشف المحاسبة: {order.settlementStatementId}</span>
+                            </div>
+                          )}
+                          {order.updatedBy === 'albarq_webhook' && (
+                            <div style={{ fontSize: '0.75rem', color: '#6366f1', width: '100%', textAlign: 'center', marginTop: '4px', fontWeight: 'bold' }}>
+                              تم التحديث من البرق
+                            </div>
+                          )}
+                          {order.updatedBy === 'jenni_webhook' && (
+                            <div style={{ fontSize: '0.75rem', color: '#ec4899', width: '100%', textAlign: 'center', marginTop: '4px', fontWeight: 'bold' }}>
+                              تم التحديث من جيني
+                            </div>
+                          )}
+                          {order.deliveryNote && (
+                            <div style={{ fontSize: '0.75rem', color: '#fcd34d', width: '100%', textAlign: 'center', marginTop: '4px', fontWeight: 'bold' }}>
+                              {order.deliveryNote}
+                            </div>
+                          )}
+                          {order.deliveryStatus && (
+                            <div style={{
+                              width: '100%',
+                              marginTop: '0.4rem',
+                              padding: '0.3rem 0.5rem',
+                              backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                              border: '1px solid rgba(59, 130, 246, 0.3)',
+                              borderRadius: '0.5rem',
+                              color: '#60a5fa',
+                              fontSize: '0.75rem',
+                              fontWeight: 'bold',
+                              textAlign: 'center',
+                              lineHeight: '1.4'
+                            }}>
+                              تحديث {order.shippingCompany || 'الشحن'}:
+                              <br />
+                              <span style={{ color: '#fff' }}>{order.deliveryStatus}</span>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    )}
+                    {visibleColumns.addDate && (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <div style={{ display: 'flex', flexDirection: 'column', fontSize: '0.9rem' }}>
+                          <span>{order.addDate}</span>
+                          <span style={{ color: 'var(--text-muted)' }}>{order.addTime}</span>
+                        </div>
+                      </td>
+                    )}
+                    {visibleColumns.bookingEmployeeName && (
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.9rem' }}>
+                          <span style={{ fontWeight: "600", color: "var(--primary)" }} title="الموظف اللي حجز الطلب">{order.bookingEmployeeName || order.employeeName || '---'}</span>
+                        </div>
+                      </td>
+                    )}
+                    {visibleColumns.shippingCompany && <td>{order.shippingCompany || '---'}</td>}
                     <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.9rem' }}>
-                        <span style={{ fontWeight: "600", color: "var(--primary)" }} title="الموظف اللي حجز الطلب">{order.bookingEmployeeName || order.employeeName || '---'}</span>
-                      </div>
-                    </td>
-                  )}
-                  {visibleColumns.shippingCompany && <td>{order.shippingCompany || '---'}</td>}
-                  <td>
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      <button 
-                        className={styles.actionButton} 
-                        title="عرض التفاصيل"
-                        onClick={() => setSelectedOrder(order)}
-                      >
-                        👁️
-                      </button>
-                      <button 
-                        className={styles.actionButton} 
-                        title="تعديل"
-                        onClick={() => !isFullyLocked && setEditingOrder({ ...order })}
-                        style={{ 
-                          borderColor: isFullyLocked ? '#475569' : '#3b82f6', 
-                          color: isFullyLocked ? '#475569' : '#3b82f6',
-                          opacity: isFullyLocked ? 0.5 : 1,
-                          cursor: isFullyLocked ? 'not-allowed' : 'pointer'
-                        }}
-                        disabled={isFullyLocked}
-                      >
-                        ✏️
-                      </button>
-                      <button 
-                        className={styles.actionButton} 
-                        title="حذف الطلب"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (!isDeleteLocked) setOrderToDelete(order);
-                        }}
-                        style={{ 
-                          borderColor: isDeleteLocked ? '#475569' : '#ef4444', 
-                          color: isDeleteLocked ? '#475569' : '#ef4444',
-                          opacity: isDeleteLocked ? 0.5 : 1,
-                          cursor: isDeleteLocked ? 'not-allowed' : 'pointer'
-                        }}
-                        disabled={isDeleteLocked}
-                      >
-                        🗑️
-                      </button>
-                      {!['cancelled', 'returned', 'returned_agent', 'returned_warehouse', 'delivered', 'partial'].includes(order.status) && (
-                        <button 
-                          className={styles.actionButton} 
-                          title="إلغاء الطلب"
+                      <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        <button
+                          className={styles.actionButton}
+                          title="عرض التفاصيل"
+                          onClick={() => setSelectedOrder(order)}
+                        >
+                          👁️
+                        </button>
+                        <button
+                          className={styles.actionButton}
+                          title="تعديل"
+                          onClick={() => !isFullyLocked && setEditingOrder({ ...order })}
+                          style={{
+                            borderColor: isFullyLocked ? '#475569' : '#3b82f6',
+                            color: isFullyLocked ? '#475569' : '#3b82f6',
+                            opacity: isFullyLocked ? 0.5 : 1,
+                            cursor: isFullyLocked ? 'not-allowed' : 'pointer'
+                          }}
+                          disabled={isFullyLocked}
+                        >
+                          ✏️
+                        </button>
+                        <button
+                          className={styles.actionButton}
+                          title="حذف الطلب"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleCancelOrder(order);
+                            if (!isDeleteLocked) setOrderToDelete(order);
                           }}
-                          style={{ borderColor: '#f97316', color: '#f97316' }}
+                          style={{
+                            borderColor: isDeleteLocked ? '#475569' : '#ef4444',
+                            color: isDeleteLocked ? '#475569' : '#ef4444',
+                            opacity: isDeleteLocked ? 0.5 : 1,
+                            cursor: isDeleteLocked ? 'not-allowed' : 'pointer'
+                          }}
+                          disabled={isDeleteLocked}
                         >
-                          🚫
+                          🗑️
                         </button>
-                      )}
-                      {activeTab === 'archived' && (
-                        <button 
-                           className={styles.actionButton} 
-                           title="استعادة الطلب"
-                           onClick={(e) => {
-                             e.stopPropagation();
-                             handleRestoreOrder(order.id);
-                           }}
-                           style={{ borderColor: '#10b981', color: '#10b981' }}
-                         >
-                           🔄
-                         </button>
-                      )}
-                    </div>
+                        {!['cancelled', 'returned', 'returned_agent', 'returned_warehouse', 'delivered', 'partial'].includes(order.status) && (
+                          <button
+                            className={styles.actionButton}
+                            title="إلغاء الطلب"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCancelOrder(order);
+                            }}
+                            style={{ borderColor: '#f97316', color: '#f97316' }}
+                          >
+                            🚫
+                          </button>
+                        )}
+                        {activeTab === 'archived' && (
+                          <button
+                            className={styles.actionButton}
+                            title="استعادة الطلب"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRestoreOrder(order.id);
+                            }}
+                            style={{ borderColor: '#10b981', color: '#10b981' }}
+                          >
+                            🔄
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              }) : (
+                <tr>
+                  <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                    لا توجد طلبات تطابق الفلتر الحالي.
                   </td>
                 </tr>
-              );
-            }) : (
-              <tr>
-                <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                  لا توجد طلبات تطابق الفلتر الحالي.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-        {filteredOrders.length > 0 && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem', backgroundColor: 'var(--surface)', borderTop: '1px solid var(--border)', borderBottomLeftRadius: 'var(--radius-lg)', borderBottomRightRadius: 'var(--radius-lg)' }}>
-            <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-              إظهار {(safeCurrentPage - 1) * itemsPerPage + 1} إلى {Math.min(safeCurrentPage * itemsPerPage, filteredOrders.length)} من أصل {filteredOrders.length} مدخل
-            </div>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button 
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                disabled={safeCurrentPage === 1}
-                style={{ padding: '0.4rem 0.8rem', backgroundColor: safeCurrentPage === 1 ? 'transparent' : 'var(--surface-hover)', border: '1px solid var(--border)', color: safeCurrentPage === 1 ? 'var(--text-muted)' : 'var(--text-main)', borderRadius: 'var(--radius-sm)', cursor: safeCurrentPage === 1 ? 'not-allowed' : 'pointer' }}
-              >
-                السابق
-              </button>
-              
-              <div style={{ display: 'flex', alignItems: 'center', padding: '0 0.5rem', fontWeight: 'bold' }}>
-                {safeCurrentPage} / {totalPages}
+              )}
+            </tbody>
+          </table>
+          {filteredOrders.length > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem', backgroundColor: 'var(--surface)', borderTop: '1px solid var(--border)', borderBottomLeftRadius: 'var(--radius-lg)', borderBottomRightRadius: 'var(--radius-lg)' }}>
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                إظهار {(safeCurrentPage - 1) * itemsPerPage + 1} إلى {Math.min(safeCurrentPage * itemsPerPage, filteredOrders.length)} من أصل {filteredOrders.length} مدخل
               </div>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button
+                  onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                  disabled={safeCurrentPage === 1}
+                  style={{ padding: '0.4rem 0.8rem', backgroundColor: safeCurrentPage === 1 ? 'transparent' : 'var(--surface-hover)', border: '1px solid var(--border)', color: safeCurrentPage === 1 ? 'var(--text-muted)' : 'var(--text-main)', borderRadius: 'var(--radius-sm)', cursor: safeCurrentPage === 1 ? 'not-allowed' : 'pointer' }}
+                >
+                  السابق
+                </button>
 
-              <button 
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                disabled={safeCurrentPage === totalPages}
-                style={{ padding: '0.4rem 0.8rem', backgroundColor: safeCurrentPage === totalPages ? 'transparent' : 'var(--surface-hover)', border: '1px solid var(--border)', color: safeCurrentPage === totalPages ? 'var(--text-muted)' : 'var(--text-main)', borderRadius: 'var(--radius-sm)', cursor: safeCurrentPage === totalPages ? 'not-allowed' : 'pointer' }}
-              >
-                التالي
-              </button>
+                <div style={{ display: 'flex', alignItems: 'center', padding: '0 0.5rem', fontWeight: 'bold' }}>
+                  {safeCurrentPage} / {totalPages}
+                </div>
+
+                <button
+                  onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                  disabled={safeCurrentPage === totalPages}
+                  style={{ padding: '0.4rem 0.8rem', backgroundColor: safeCurrentPage === totalPages ? 'transparent' : 'var(--surface-hover)', border: '1px solid var(--border)', color: safeCurrentPage === totalPages ? 'var(--text-muted)' : 'var(--text-main)', borderRadius: 'var(--radius-sm)', cursor: safeCurrentPage === totalPages ? 'not-allowed' : 'pointer' }}
+                >
+                  التالي
+                </button>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
       )}
 
       {activeTab === 'returns_archive' && (
         <div className={styles.tableWrapper}>
           {!selectedReturnMonth ? (
-             <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', padding: '2rem' }}>
-               {Object.keys(groupedReturnBatches).sort((a,b) => b.localeCompare(a)).map(monthKey => {
-                 const [year, month] = monthKey.split('-');
-                 return (
-                   <div 
-                     key={monthKey}
-                     onClick={() => setSelectedReturnMonth(monthKey)}
-                     style={{
-                       background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px',
-                       padding: '1.5rem', width: '200px', cursor: 'pointer', textAlign: 'center', transition: 'transform 0.2s',
-                       display: 'flex', flexDirection: 'column', alignItems: 'center'
-                     }}
-                     onMouseOver={e => e.currentTarget.style.transform = 'translateY(-5px)'}
-                     onMouseOut={e => e.currentTarget.style.transform = 'translateY(0)'}
-                   >
-                     <div style={{ fontSize: '3.5rem', marginBottom: '1rem' }}>📁</div>
-                     <h3 style={{ margin: '0 0 0.5rem 0', color: 'var(--accent-primary)', fontSize: '1.1rem' }}>شهر {month}-{year}</h3>
-                     <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                       {groupedReturnBatches[monthKey].length} كشوفات مستلمة
-                     </p>
-                   </div>
-                 );
-               })}
-               {Object.keys(groupedReturnBatches).length === 0 && (
-                 <div style={{ textAlign: 'center', width: '100%', padding: '3rem', color: 'var(--text-muted)' }}>
-                   لا توجد كشوفات راجعات حالياً.
-                 </div>
-               )}
-             </div>
+            <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', padding: '2rem' }}>
+              {Object.keys(groupedReturnBatches).sort((a, b) => b.localeCompare(a)).map(monthKey => {
+                const [year, month] = monthKey.split('-');
+                return (
+                  <div
+                    key={monthKey}
+                    onClick={() => setSelectedReturnMonth(monthKey)}
+                    style={{
+                      background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px',
+                      padding: '1.5rem', width: '200px', cursor: 'pointer', textAlign: 'center', transition: 'transform 0.2s',
+                      display: 'flex', flexDirection: 'column', alignItems: 'center'
+                    }}
+                    onMouseOver={e => e.currentTarget.style.transform = 'translateY(-5px)'}
+                    onMouseOut={e => e.currentTarget.style.transform = 'translateY(0)'}
+                  >
+                    <div style={{ fontSize: '3.5rem', marginBottom: '1rem' }}>📁</div>
+                    <h3 style={{ margin: '0 0 0.5rem 0', color: 'var(--accent-primary)', fontSize: '1.1rem' }}>شهر {month}-{year}</h3>
+                    <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                      {groupedReturnBatches[monthKey].length} كشوفات مستلمة
+                    </p>
+                  </div>
+                );
+              })}
+              {Object.keys(groupedReturnBatches).length === 0 && (
+                <div style={{ textAlign: 'center', width: '100%', padding: '3rem', color: 'var(--text-muted)' }}>
+                  لا توجد كشوفات راجعات حالياً.
+                </div>
+              )}
+            </div>
           ) : !selectedReturnDay ? (
-             <div style={{ padding: '1rem' }}>
-               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                 <h3 style={{ margin: 0, color: 'var(--accent-primary)' }}>أيام كشوفات شهر {selectedReturnMonth}</h3>
-                 <button className={styles.cancelButton} onClick={() => { setSelectedReturnMonth(null); setSelectedReturnDay(null); }}>🔙 العودة للمجلدات</button>
-               </div>
-               <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', padding: '1.5rem 0' }}>
-                 {Object.keys(groupedReturnDays).sort((a,b) => b.localeCompare(a)).map(dayKey => {
-                   return (
-                     <div 
-                       key={dayKey}
-                       onClick={() => setSelectedReturnDay(dayKey)}
-                       style={{
-                         background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px',
-                         padding: '1.5rem', width: '200px', cursor: 'pointer', textAlign: 'center', transition: 'transform 0.2s',
-                         display: 'flex', flexDirection: 'column', alignItems: 'center'
-                       }}
-                       onMouseOver={e => e.currentTarget.style.transform = 'translateY(-5px)'}
-                       onMouseOut={e => e.currentTarget.style.transform = 'translateY(0)'}
-                     >
-                       <div style={{ fontSize: '3.5rem', marginBottom: '1rem' }}>📅</div>
-                       <h3 style={{ margin: '0 0 0.5rem 0', color: 'var(--accent-primary)', fontSize: '1.1rem' }}>يوم {dayKey}</h3>
-                       <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                         {groupedReturnDays[dayKey].length} كشوفات مستلمة
-                       </p>
-                     </div>
-                   );
-                 })}
-                 {Object.keys(groupedReturnDays).length === 0 && (
-                   <div style={{ textAlign: 'center', width: '100%', padding: '3rem', color: 'var(--text-muted)' }}>
-                     لا توجد أيام مسجلة لهذا الشهر.
-                   </div>
-                 )}
-               </div>
-             </div>
+            <div style={{ padding: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                <h3 style={{ margin: 0, color: 'var(--accent-primary)' }}>أيام كشوفات شهر {selectedReturnMonth}</h3>
+                <button className={styles.cancelButton} onClick={() => { setSelectedReturnMonth(null); setSelectedReturnDay(null); }}>🔙 العودة للمجلدات</button>
+              </div>
+              <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', padding: '1.5rem 0' }}>
+                {Object.keys(groupedReturnDays).sort((a, b) => b.localeCompare(a)).map(dayKey => {
+                  return (
+                    <div
+                      key={dayKey}
+                      onClick={() => setSelectedReturnDay(dayKey)}
+                      style={{
+                        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px',
+                        padding: '1.5rem', width: '200px', cursor: 'pointer', textAlign: 'center', transition: 'transform 0.2s',
+                        display: 'flex', flexDirection: 'column', alignItems: 'center'
+                      }}
+                      onMouseOver={e => e.currentTarget.style.transform = 'translateY(-5px)'}
+                      onMouseOut={e => e.currentTarget.style.transform = 'translateY(0)'}
+                    >
+                      <div style={{ fontSize: '3.5rem', marginBottom: '1rem' }}>📅</div>
+                      <h3 style={{ margin: '0 0 0.5rem 0', color: 'var(--accent-primary)', fontSize: '1.1rem' }}>يوم {dayKey}</h3>
+                      <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                        {groupedReturnDays[dayKey].length} كشوفات مستلمة
+                      </p>
+                    </div>
+                  );
+                })}
+                {Object.keys(groupedReturnDays).length === 0 && (
+                  <div style={{ textAlign: 'center', width: '100%', padding: '3rem', color: 'var(--text-muted)' }}>
+                    لا توجد أيام مسجلة لهذا الشهر.
+                  </div>
+                )}
+              </div>
+            </div>
           ) : (
-             <div style={{ padding: '1rem' }}>
-               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                 <h3 style={{ margin: 0, color: 'var(--accent-primary)' }}>كشوفات يوم {selectedReturnDay}</h3>
-                 <button className={styles.cancelButton} onClick={() => setSelectedReturnDay(null)}>🔙 العودة للأيام</button>
-               </div>
-               <table className={styles.table}>
-                 <thead>
-                   <tr className={styles.trHead}>
-                     <th>رقم الكشف</th>
-                     <th>المندوب المسلم</th>
-                     <th>الموظف المستلم</th>
-                     <th>عدد الطلبات</th>
-                     <th>التاريخ</th>
-                     <th>الإجراءات</th>
-                   </tr>
-                 </thead>
-                 <tbody>
-                   {groupedReturnDays[selectedReturnDay]?.map((record: any) => (
-                     <tr key={record.id} className={styles.tr}>
-                       <td style={{ fontWeight: 'bold', color: 'var(--accent-primary)' }}>{record.batchId}</td>
-                       <td style={{ color: '#f97316', fontWeight: 'bold' }}>🚚 {record.driverName}</td>
-                       <td style={{ color: '#10b981', fontWeight: 'bold' }}>👤 {record.employeeName}</td>
-                       <td>
-                         <span style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', padding: '0.2rem 0.6rem', borderRadius: '1rem', fontWeight: 'bold' }}>
-                           {record.totalOrders} طلبات
-                         </span>
-                       </td>
-                       <td>{record.formattedDate}</td>
-                       <td>
-                         <button 
-                           className={styles.actionButton} 
-                           title="عرض الطلبات"
-                           onClick={() => { setSelectedReturnBatch(record); setSelectedBatchOrderIds([]); }}
-                         >
-                           👁️ عرض التفاصيل
-                         </button>
-                       </td>
-                     </tr>
-                   ))}
-                 </tbody>
-               </table>
-             </div>
+            <div style={{ padding: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                <h3 style={{ margin: 0, color: 'var(--accent-primary)' }}>كشوفات يوم {selectedReturnDay}</h3>
+                <button className={styles.cancelButton} onClick={() => setSelectedReturnDay(null)}>🔙 العودة للأيام</button>
+              </div>
+              <table className={styles.table}>
+                <thead>
+                  <tr className={styles.trHead}>
+                    <th>رقم الكشف</th>
+                    <th>المندوب المسلم</th>
+                    <th>الموظف المستلم</th>
+                    <th>عدد الطلبات</th>
+                    <th>التاريخ</th>
+                    <th>الإجراءات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {groupedReturnDays[selectedReturnDay]?.map((record: any) => (
+                    <tr key={record.id} className={styles.tr}>
+                      <td style={{ fontWeight: 'bold', color: 'var(--accent-primary)' }}>{record.batchId}</td>
+                      <td style={{ color: '#f97316', fontWeight: 'bold' }}>🚚 {record.driverName}</td>
+                      <td style={{ color: '#10b981', fontWeight: 'bold' }}>👤 {record.employeeName}</td>
+                      <td>
+                        <span style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', padding: '0.2rem 0.6rem', borderRadius: '1rem', fontWeight: 'bold' }}>
+                          {record.totalOrders} طلبات
+                        </span>
+                      </td>
+                      <td>{record.formattedDate}</td>
+                      <td>
+                        <button
+                          className={styles.actionButton}
+                          title="عرض الطلبات"
+                          onClick={() => { setSelectedReturnBatch(record); setSelectedBatchOrderIds([]); }}
+                        >
+                          👁️ عرض التفاصيل
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}
@@ -5845,9 +6352,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             </div>
             <div className={styles.modalBody}>
               <div className={styles.formGroup}>
-                <label className={styles.label}>اسم الموظف المستلم <span style={{color: '#ef4444'}}>*</span></label>
-                <select 
-                  className={styles.input} 
+                <label className={styles.label}>اسم الموظف المستلم <span style={{ color: '#ef4444' }}>*</span></label>
+                <select
+                  className={styles.input}
                   value={singleReceiveEmployee}
                   onChange={(e) => setSingleReceiveEmployee(e.target.value)}
                   required
@@ -5861,8 +6368,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             </div>
             <div className={styles.modalFooter}>
               <button className={styles.cancelButton} onClick={() => setShowSingleReceiveModal(false)}>إلغاء</button>
-              <button 
-                className={styles.saveButton} 
+              <button
+                className={styles.saveButton}
                 onClick={confirmSingleReturnReceipt}
                 disabled={!singleReceiveEmployee || isUpdating}
               >
@@ -5882,10 +6389,10 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             </div>
             <div className={styles.modalBody}>
               <div className={styles.formGroup}>
-                <label className={styles.label}>المندوب / شركة التوصيل <span style={{color: '#ef4444'}}>*</span></label>
-                <input 
+                <label className={styles.label}>المندوب / شركة التوصيل <span style={{ color: '#ef4444' }}>*</span></label>
+                <input
                   type="text"
-                  className={styles.input} 
+                  className={styles.input}
                   value={deliveryAgent}
                   onChange={(e) => setDeliveryAgent(e.target.value)}
                   placeholder="اسم المندوب أو الشركة"
@@ -5893,9 +6400,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                 />
               </div>
               <div className={styles.formGroup}>
-                <label className={styles.label}>الموظف المستلم <span style={{color: '#ef4444'}}>*</span></label>
-                <select 
-                  className={styles.input} 
+                <label className={styles.label}>الموظف المستلم <span style={{ color: '#ef4444' }}>*</span></label>
+                <select
+                  className={styles.input}
                   value={receiverEmployee}
                   onChange={(e) => setReceiverEmployee(e.target.value)}
                   required
@@ -5908,9 +6415,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               </div>
               <div className={styles.formGroup}>
                 <label className={styles.label}>إرفاق صورة الكشف (اختياري)</label>
-                <input 
-                  type="file" 
-                  className={styles.input} 
+                <input
+                  type="file"
+                  className={styles.input}
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
                       setReturnBatchFile(e.target.files[0]);
@@ -5925,8 +6432,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             </div>
             <div className={styles.modalFooter}>
               <button className={styles.cancelButton} onClick={() => setShowReturnReceiptModal(false)}>إلغاء</button>
-              <button 
-                className={styles.saveButton} 
+              <button
+                className={styles.saveButton}
                 onClick={handleConfirmReturnReceipt}
                 disabled={!receiverEmployee || !deliveryAgent || isUpdating}
               >
@@ -5937,7 +6444,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         </div>
       )}
 
-          {/* Order Details Modal (Newly added for POS structure) */}
+      {/* Order Details Modal (Newly added for POS structure) */}
       {selectedOrder && (
         <div className={styles.modalOverlay} onClick={() => setSelectedOrder(null)}>
           <div className={styles.detailsModal} onClick={(e) => e.stopPropagation()}>
@@ -5945,7 +6452,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               <h2>📄 تفاصيل الطلب <span style={{ color: 'var(--primary)', fontSize: '1rem', marginRight: '0.5rem' }}>#{selectedOrder.id.slice(-6).toUpperCase()}</span></h2>
               <button className={styles.closeButton} onClick={() => setSelectedOrder(null)}>×</button>
             </div>
-            
+
             <div className={styles.modalBody}>
               {selectedOrder.has_discrepancy && (
                 <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid #ef4444', padding: '1rem', borderRadius: '0.5rem', marginBottom: '1rem', color: '#fca5a5' }}>
@@ -6009,7 +6516,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                 </div>
                 <div className={styles.detailsItem}>
                   <span className={styles.detailsLabel}>رقم الهاتف</span>
-                  <span className={styles.detailsValue} style={{direction: 'ltr', textAlign: 'right'}}>{selectedOrder.customerPhone || selectedOrder.phone || '---'}</span>
+                  <span className={styles.detailsValue} style={{ direction: 'ltr', textAlign: 'right' }}>{selectedOrder.customerPhone || selectedOrder.phone || '---'}</span>
                 </div>
                 <div className={styles.detailsItem}>
                   <span className={styles.detailsLabel}>المحافظة</span>
@@ -6075,7 +6582,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   </tbody>
                 </table>
               </div>
-              
+
               {/* Operations Log Timeline */}
               <div style={{ marginTop: '2rem', borderTop: '1px solid var(--border)', paddingTop: '1rem' }}>
                 <h3 style={{ margin: '0 0 1rem 0', fontSize: '1.1rem', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -6160,7 +6667,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                             <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{dateStr}</span>
                           </div>
                           <div style={{ width: '2px', backgroundColor: 'var(--border)', alignSelf: 'stretch', margin: '0 0.5rem', position: 'relative' }}>
-                             <div style={{ position: 'absolute', top: '0.5rem', left: '-4px', width: '10px', height: '10px', borderRadius: '50%', backgroundColor: dotColor, boxShadow: `0 0 8px ${dotColor}` }}></div>
+                            <div style={{ position: 'absolute', top: '0.5rem', left: '-4px', width: '10px', height: '10px', borderRadius: '50%', backgroundColor: dotColor, boxShadow: `0 0 8px ${dotColor}` }}></div>
                           </div>
                           <div style={{ backgroundColor: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '0.6rem', flexGrow: 1, border: '1px solid var(--border)', boxShadow: '0 2px 6px rgba(0,0,0,0.1)' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -6198,11 +6705,21 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             </div>
 
             <div className={styles.modalFooter}>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button
+                  className={styles.controlButton}
+                  style={{ backgroundColor: '#0284c7', color: '#fff', fontWeight: 'bold', padding: '0.55rem 1rem', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}
+                  onClick={() => handlePrintLabels('100x100', false, 'spire', [selectedOrder])}
+                  title="طباعة وصل استلام نموذج شركة سبير لهذا الطلب"
+                >
+                  <span>⚡</span> طباعة وصل سبير (SPIRE)
+                </button>
+              </div>
               <div className={styles.notesSection}>
                 {selectedOrder.notes ? (
                   <><strong>ملاحظات:</strong> {selectedOrder.notes}</>
                 ) : (
-                  <span style={{opacity: 0.5}}>لا توجد ملاحظات</span>
+                  <span style={{ opacity: 0.5 }}>لا توجد ملاحظات</span>
                 )}
               </div>
               <div className={styles.totalHighlight}>
@@ -6252,266 +6769,241 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         const originalOrder = orders.find(o => o.id === editingOrder.id);
         const isPartiallyLocked = originalOrder?.status === 'shipped';
         const lockedInputStyle = isPartiallyLocked ? { backgroundColor: '#1e293b', color: '#94a3b8', cursor: 'not-allowed' } : {};
-        
+
         return (
-        <div className={styles.modalOverlay} onClick={() => setEditingOrder(null)}>
-          <div className={styles.modal} onClick={e => e.stopPropagation()} style={{ maxWidth: '900px', width: '95%', backgroundColor: 'var(--surface)' }}>
-            <div className={styles.modalHeader}>
-              <h2>✏️ تعديل الطلب <span style={{ color: 'var(--primary)', fontSize: '1rem', marginRight: '0.5rem' }}>#{editingOrder.id.slice(-6).toUpperCase()}</span></h2>
-              <button className={styles.closeButton} onClick={() => setEditingOrder(null)}>×</button>
-            </div>
-            <div className={styles.modalBody}>
-              <form onSubmit={saveOrderUpdates} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap' }}>
-                  
-                  {/* Right Column: Customer Details */}
-                  <div style={{ flex: 1, minWidth: '300px', display: 'flex', flexDirection: 'column', gap: '1rem', borderInlineEnd: '1px solid rgba(255,255,255,0.08)', paddingInlineEnd: '1.5rem' }}>
-                    <h3 style={{ color: 'var(--primary)', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '0.5rem', marginBottom: '0.5rem' }}>👤 بيانات الصفحة / الموظف</h3>
-                    <div className={styles.formGroup}>
-                      <label className={styles.label}>الموظف اللي حجز الطلب (الصفحة)</label>
-                      <select 
-                        className={styles.input} 
-                        value={editingOrder.bookingEmployeeName || ''} 
-                        onChange={e => setEditingOrder({...editingOrder, bookingEmployeeName: e.target.value})} 
-                        required 
-                        disabled={isPartiallyLocked} 
-                        style={lockedInputStyle}
-                      >
-                        <option value="">-- اختر الصفحة أو الموظف --</option>
-                        {employeesList.map((name, idx) => (
-                          <option key={idx} value={name}>{name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className={styles.formGroup}>
-                      <label className={styles.label}>رقم الهاتف</label>
-                      <input 
-                        type="text" 
-                        className={styles.input} 
-                        value={editingOrder.customerPhone || editingOrder.phone || ''} 
-                        onChange={e => setEditingOrder({...editingOrder, customerPhone: e.target.value, phone: e.target.value})} 
-                        required 
-                      />
-                    </div>
-                    <div className={styles.formGroup}>
-                      <label className={styles.label}>رقم الهاتف الثاني (اختياري)</label>
-                      <input 
-                        type="text" 
-                        className={styles.input} 
-                        value={editingOrder.customerPhone2 || editingOrder.phone2 || ''} 
-                        onChange={e => setEditingOrder({...editingOrder, customerPhone2: e.target.value, phone2: e.target.value})} 
-                      />
-                    </div>
-                    <div style={{ display: 'flex', gap: '1rem' }}>
-                      <div className={styles.formGroup} style={{ flex: 1, position: 'relative' }}>
-                        <label className={styles.label}>المحافظة</label>
-                        <div className={styles.searchableSelectContainer}>
-                          <input 
-                            type="text" 
-                            className={styles.input} 
-                            placeholder="اختر المحافظة أو اكتب للبحث"
-                            value={editingOrder.governorate || ''} 
-                            onChange={e => setEditingOrder({...editingOrder, governorate: e.target.value})} 
-                            onFocus={() => setShowGovDropdownEdit(true)}
-                            onBlur={() => setTimeout(() => setShowGovDropdownEdit(false), 200)}
-                          />
-                          <div className={styles.selectArrow}>▼</div>
+          <div className={styles.modalOverlay} onClick={() => setEditingOrder(null)}>
+            <div className={styles.modal} onClick={e => e.stopPropagation()} style={{ maxWidth: '900px', width: '95%', backgroundColor: 'var(--surface)' }}>
+              <div className={styles.modalHeader}>
+                <h2>✏️ تعديل الطلب <span style={{ color: 'var(--primary)', fontSize: '1rem', marginRight: '0.5rem' }}>#{editingOrder.id.slice(-6).toUpperCase()}</span></h2>
+                <button className={styles.closeButton} onClick={() => setEditingOrder(null)}>×</button>
+              </div>
+              <div className={styles.modalBody}>
+                <form onSubmit={saveOrderUpdates} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                  <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap' }}>
+
+                    {/* Right Column: Customer Details */}
+                    <div style={{ flex: 1, minWidth: '300px', display: 'flex', flexDirection: 'column', gap: '1rem', borderInlineEnd: '1px solid rgba(255,255,255,0.08)', paddingInlineEnd: '1.5rem' }}>
+                      <h3 style={{ color: 'var(--primary)', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '0.5rem', marginBottom: '0.5rem' }}>👤 بيانات الصفحة / الموظف</h3>
+                      <div className={styles.formGroup}>
+                        <label className={styles.label}>الموظف اللي حجز الطلب (الصفحة)</label>
+                        <select
+                          className={styles.input}
+                          value={editingOrder.bookingEmployeeName || ''}
+                          onChange={e => setEditingOrder({ ...editingOrder, bookingEmployeeName: e.target.value })}
+                          required
+                          disabled={isPartiallyLocked}
+                          style={lockedInputStyle}
+                        >
+                          <option value="">-- اختر الصفحة أو الموظف --</option>
+                          {employeesList.map((name, idx) => (
+                            <option key={idx} value={name}>{name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className={styles.formGroup}>
+                        <label className={styles.label}>رقم الهاتف</label>
+                        <input
+                          type="text"
+                          className={styles.input}
+                          value={editingOrder.customerPhone || editingOrder.phone || ''}
+                          onChange={e => setEditingOrder({ ...editingOrder, customerPhone: e.target.value, phone: e.target.value })}
+                          required
+                        />
+                      </div>
+                      <div className={styles.formGroup}>
+                        <label className={styles.label}>رقم الهاتف الثاني (اختياري)</label>
+                        <input
+                          type="text"
+                          className={styles.input}
+                          value={editingOrder.customerPhone2 || editingOrder.phone2 || ''}
+                          onChange={e => setEditingOrder({ ...editingOrder, customerPhone2: e.target.value, phone2: e.target.value })}
+                        />
+                      </div>
+                      <div style={{ display: 'flex', gap: '1rem' }}>
+                        <div className={styles.formGroup} style={{ flex: 1, position: 'relative' }}>
+                          <label className={styles.label}>المحافظة</label>
+                          <div className={styles.searchableSelectContainer}>
+                            <input
+                              type="text"
+                              className={styles.input}
+                              placeholder="اختر المحافظة أو اكتب للبحث"
+                              value={editingOrder.governorate || ''}
+                              onChange={e => setEditingOrder({ ...editingOrder, governorate: e.target.value })}
+                              onFocus={() => setShowGovDropdownEdit(true)}
+                              onBlur={() => setTimeout(() => setShowGovDropdownEdit(false), 200)}
+                            />
+                            <div className={styles.selectArrow}>▼</div>
+                          </div>
+                          {showGovDropdownEdit && (
+                            <ul className={styles.dropdownList}>
+                              {governoratesList
+                                .filter(g => g.includes(editingOrder.governorate || ''))
+                                .map((gov, idx) => (
+                                  <li
+                                    key={idx}
+                                    className={styles.dropdownItem}
+                                    onClick={() => {
+                                      setEditingOrder({ ...editingOrder, governorate: gov });
+                                      setShowGovDropdownEdit(false);
+                                    }}
+                                  >
+                                    {gov}
+                                  </li>
+                                ))
+                              }
+                              {governoratesList.filter(g => g.includes(editingOrder.governorate || '')).length === 0 && (
+                                <li className={styles.noResults}>لا توجد نتائج تطابق بحثك</li>
+                              )}
+                            </ul>
+                          )}
                         </div>
-                        {showGovDropdownEdit && (
-                          <ul className={styles.dropdownList}>
-                            {governoratesList
-                              .filter(g => g.includes(editingOrder.governorate || ''))
-                              .map((gov, idx) => (
-                                <li 
-                                  key={idx} 
-                                  className={styles.dropdownItem}
-                                  onClick={() => {
-                                    setEditingOrder({...editingOrder, governorate: gov});
-                                    setShowGovDropdownEdit(false);
-                                  }}
-                                >
-                                  {gov}
-                                </li>
-                              ))
-                            }
-                            {governoratesList.filter(g => g.includes(editingOrder.governorate || '')).length === 0 && (
+                        <div className={styles.formGroup} style={{ flex: 1 }}>
+                          <label className={styles.label}>المنطقة</label>
+                          <input type="text" className={styles.input} value={editingOrder.region || ''} onChange={e => setEditingOrder({ ...editingOrder, region: e.target.value })} disabled={isPartiallyLocked} style={lockedInputStyle} />
+                        </div>
+                      </div>
+                      <div className={styles.formGroup}>
+                        <label className={styles.label}>الحالة</label>
+                        <select className={styles.input} value={editingOrder.status} onChange={e => setEditingOrder({ ...editingOrder, status: e.target.value })} disabled={isPartiallyLocked} style={lockedInputStyle}>
+                          <option value="pending">قيد الانتظار (pending)</option>
+                          <option value="in_progress">قيد التنفيذ (in_progress)</option>
+                          <option value="backordered">بانتظار المخزون (backordered)</option>
+                          <option value="processing">قيد المعالجة (processing)</option>
+                          <option value="shipped">مشحون (shipped)</option>
+                          <option value="delivered">مكتمل (delivered)</option>
+                          <option value="partial">واصل جزئي (partial)</option>
+                          <option value="cancelled">ملغي (cancelled)</option>
+                          <option value="returned">راجع (returned)</option>
+                        </select>
+                      </div>
+                      <div className={styles.formGroup}>
+                        <label className={styles.label}>اسم الموظف (موظف الحجز)</label>
+                        <select
+                          className={styles.input}
+                          value={editingOrder.bookingEmployeeName || ''}
+                          onChange={e => setEditingOrder({ ...editingOrder, bookingEmployeeName: e.target.value })}
+                          disabled={isPartiallyLocked}
+                          style={lockedInputStyle}
+                        >
+                          <option value="">-- اختر الموظف --</option>
+                          {employeesList.map((name, idx) => (
+                            <option key={idx} value={name}>{name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className={styles.formGroup}>
+                        <label className={styles.label}>شركة الشحن</label>
+                        <select
+                          className={styles.input}
+                          value={editingOrder.shippingCompany || ''}
+                          onChange={e => setEditingOrder({ ...editingOrder, shippingCompany: e.target.value })}
+                          disabled={isPartiallyLocked}
+                          style={lockedInputStyle}
+                        >
+                          <option value="">-- اختر شركة الشحن --</option>
+                          {shippingCompanies.map((c, idx) => (
+                            <option key={idx} value={c.name}>{c.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className={styles.formGroup}>
+                        <label className={styles.label}>الملاحظات</label>
+                        <textarea className={styles.input} value={editingOrder.notes || ''} onChange={e => setEditingOrder({ ...editingOrder, notes: e.target.value })} rows={2}></textarea>
+                      </div>
+                    </div>
+
+                    {/* Left Column: Cart / Items */}
+                    <div style={{ flex: 1.2, minWidth: '350px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                      <h3 style={{ color: '#10b981', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '0.5rem', marginBottom: '0.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>🛒 سلة المشتريات</span>
+                        <span style={{ fontSize: '1rem', color: '#10b981', background: 'rgba(16,185,129,0.1)', padding: '0.2rem 0.6rem', borderRadius: '4px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          المجموع:
+                          <input
+                            type="number"
+                            value={(editingOrder.totalAmount || 0) + (editingOrder.deliveryCost || 0)}
+                            onChange={(e) => setEditingOrder({ ...editingOrder, totalAmount: Number(e.target.value) - (editingOrder.deliveryCost || 0) })}
+                            style={{ width: '90px', background: 'transparent', border: 'none', borderBottom: '1px dashed rgba(16,185,129,0.5)', color: '#10b981', outline: 'none', padding: '0.1rem', textAlign: 'center', fontWeight: 'bold', fontSize: '1.1rem' }}
+                          />
+                          د.ع
+                        </span>
+                      </h3>
+
+                      {/* Product Search Input inside Modal */}
+                      <div className={styles.formGroup} style={{ position: 'relative' }}>
+                        <label className={styles.label}>إضافة منتجات للطلب</label>
+                        <div className={styles.searchableSelectContainer}>
+                          <input
+                            type="text"
+                            className={styles.input}
+                            placeholder="ابحث بالاسم أو الباركود لإضافة منتج..."
+                            value={searchQueryEdit}
+                            onChange={e => {
+                              setSearchQueryEdit(e.target.value);
+                              setShowProductDropdownEdit(true);
+                            }}
+                            onFocus={() => setShowProductDropdownEdit(true)}
+                            onBlur={() => setTimeout(() => setShowProductDropdownEdit(false), 250)}
+                          />
+                          {searchQueryEdit && (
+                            <button
+                              type="button"
+                              onClick={() => { setSearchQueryEdit(''); setShowProductDropdownEdit(false); }}
+                              style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '1.1rem' }}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                        {showProductDropdownEdit && searchQueryEdit.trim() !== '' && (
+                          <ul className={styles.dropdownList} style={{ width: '100%' }}>
+                            {filteredProductsEdit.map(product => (
+                              <li
+                                key={product.id}
+                                className={styles.dropdownItem}
+                                onClick={() => addProductToEditingOrder(product)}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
+                                  <span>{product.name}</span>
+                                  <span style={{ color: '#10b981', fontWeight: 'bold' }}>
+                                    {product.units && product.units.length > 0 ? `${product.units[0].selling} د.ع` : '---'}
+                                  </span>
+                                </div>
+                              </li>
+                            ))}
+                            {filteredProductsEdit.length === 0 && (
                               <li className={styles.noResults}>لا توجد نتائج تطابق بحثك</li>
                             )}
                           </ul>
                         )}
                       </div>
-                      <div className={styles.formGroup} style={{ flex: 1 }}>
-                        <label className={styles.label}>المنطقة</label>
-                        <input type="text" className={styles.input} value={editingOrder.region || ''} onChange={e => setEditingOrder({...editingOrder, region: e.target.value})} disabled={isPartiallyLocked} style={lockedInputStyle} />
-                      </div>
-                    </div>
-                    <div className={styles.formGroup}>
-                      <label className={styles.label}>الحالة</label>
-                      <select className={styles.input} value={editingOrder.status} onChange={e => setEditingOrder({...editingOrder, status: e.target.value})} disabled={isPartiallyLocked} style={lockedInputStyle}>
-                        <option value="pending">قيد الانتظار (pending)</option>
-                        <option value="in_progress">قيد التنفيذ (in_progress)</option>
-                        <option value="backordered">بانتظار المخزون (backordered)</option>
-                        <option value="processing">قيد المعالجة (processing)</option>
-                        <option value="shipped">مشحون (shipped)</option>
-                        <option value="delivered">مكتمل (delivered)</option>
-                        <option value="partial">واصل جزئي (partial)</option>
-                        <option value="cancelled">ملغي (cancelled)</option>
-                        <option value="returned">راجع (returned)</option>
-                      </select>
-                    </div>
-                    <div className={styles.formGroup}>
-                      <label className={styles.label}>اسم الموظف (موظف الحجز)</label>
-                      <select 
-                        className={styles.input} 
-                        value={editingOrder.bookingEmployeeName || ''} 
-                        onChange={e => setEditingOrder({...editingOrder, bookingEmployeeName: e.target.value})} 
-                        disabled={isPartiallyLocked}
-                        style={lockedInputStyle}
-                      >
-                        <option value="">-- اختر الموظف --</option>
-                        {employeesList.map((name, idx) => (
-                          <option key={idx} value={name}>{name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className={styles.formGroup}>
-                      <label className={styles.label}>شركة الشحن</label>
-                      <select 
-                        className={styles.input} 
-                        value={editingOrder.shippingCompany || ''} 
-                        onChange={e => setEditingOrder({...editingOrder, shippingCompany: e.target.value})} 
-                        disabled={isPartiallyLocked}
-                        style={lockedInputStyle}
-                      >
-                        <option value="">-- اختر شركة الشحن --</option>
-                        {shippingCompanies.map((c, idx) => (
-                          <option key={idx} value={c.name}>{c.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className={styles.formGroup}>
-                      <label className={styles.label}>الملاحظات</label>
-                      <textarea className={styles.input} value={editingOrder.notes || ''} onChange={e => setEditingOrder({...editingOrder, notes: e.target.value})} rows={2}></textarea>
-                    </div>
-                  </div>
 
-                  {/* Left Column: Cart / Items */}
-                  <div style={{ flex: 1.2, minWidth: '350px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                    <h3 style={{ color: '#10b981', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '0.5rem', marginBottom: '0.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>🛒 سلة المشتريات</span>
-                      <span style={{ fontSize: '1rem', color: '#10b981', background: 'rgba(16,185,129,0.1)', padding: '0.2rem 0.6rem', borderRadius: '4px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        المجموع: 
-                        <input 
-                          type="number" 
-                          value={(editingOrder.totalAmount || 0) + (editingOrder.deliveryCost || 0)} 
-                          onChange={(e) => setEditingOrder({...editingOrder, totalAmount: Number(e.target.value) - (editingOrder.deliveryCost || 0)})} 
-                          style={{width: '90px', background: 'transparent', border: 'none', borderBottom: '1px dashed rgba(16,185,129,0.5)', color: '#10b981', outline: 'none', padding: '0.1rem', textAlign: 'center', fontWeight: 'bold', fontSize: '1.1rem'}}
-                        /> 
-                        د.ع
-                      </span>
-                    </h3>
-
-                    {/* Product Search Input inside Modal */}
-                    <div className={styles.formGroup} style={{ position: 'relative' }}>
-                      <label className={styles.label}>إضافة منتجات للطلب</label>
-                      <div className={styles.searchableSelectContainer}>
-                        <input
-                          type="text"
-                          className={styles.input}
-                          placeholder="ابحث بالاسم أو الباركود لإضافة منتج..."
-                          value={searchQueryEdit}
-                          onChange={e => {
-                            setSearchQueryEdit(e.target.value);
-                            setShowProductDropdownEdit(true);
-                          }}
-                          onFocus={() => setShowProductDropdownEdit(true)}
-                          onBlur={() => setTimeout(() => setShowProductDropdownEdit(false), 250)}
-                        />
-                        {searchQueryEdit && (
-                          <button
-                            type="button"
-                            onClick={() => { setSearchQueryEdit(''); setShowProductDropdownEdit(false); }}
-                            style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '1.1rem' }}
-                          >
-                            ×
-                          </button>
-                        )}
-                      </div>
-                      {showProductDropdownEdit && searchQueryEdit.trim() !== '' && (
-                        <ul className={styles.dropdownList} style={{ width: '100%' }}>
-                          {filteredProductsEdit.map(product => (
-                            <li
-                              key={product.id}
-                              className={styles.dropdownItem}
-                              onClick={() => addProductToEditingOrder(product)}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
-                                <span>{product.name}</span>
-                                <span style={{ color: '#10b981', fontWeight: 'bold' }}>
-                                  {product.units && product.units.length > 0 ? `${product.units[0].selling} د.ع` : '---'}
-                                </span>
-                              </div>
-                            </li>
-                          ))}
-                          {filteredProductsEdit.length === 0 && (
-                            <li className={styles.noResults}>لا توجد نتائج تطابق بحثك</li>
-                          )}
-                        </ul>
-                      )}
-                    </div>
-
-                    {/* Cart Items List */}
-                    <div style={{ maxHeight: '280px', overflowY: 'auto', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '6px', backgroundColor: 'rgba(0,0,0,0.1)' }}>
-                      {(editingOrder.items || []).length === 0 ? (
-                        <div style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>السلة فارغة حالياً</div>
-                      ) : (
-                        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                          <thead>
-                            <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.02)' }}>
-                              <th style={{ padding: '0.5rem', textAlign: 'right', fontSize: '0.85rem', color: '#94a3b8' }}>المنتج</th>
-                              <th style={{ padding: '0.5rem', textAlign: 'center', fontSize: '0.85rem', color: '#94a3b8', width: '90px' }}>السعر</th>
-                              <th style={{ padding: '0.5rem', textAlign: 'center', fontSize: '0.85rem', color: '#94a3b8', width: '100px' }}>الكمية</th>
-                              <th style={{ padding: '0.5rem', textAlign: 'left', fontSize: '0.85rem', color: '#94a3b8', width: '40px' }}></th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(editingOrder.items || []).map((item: any, idx: number) => (
-                              <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                                <td style={{ padding: '0.5rem', fontSize: '0.9rem' }}>
-                                  <div style={{ fontWeight: 'bold' }}>{item.productName}</div>
-                                </td>
-                                <td style={{ padding: '0.3rem', textAlign: 'center' }}>
-                                  <input
-                                    type="number"
-                                    value={item.unitPrice || 0}
-                                    onChange={e => updateEditingOrderItemPrice(item.productId, Number(e.target.value))}
-                                    style={{
-                                      width: '100%',
-                                      backgroundColor: 'var(--background)',
-                                      border: '1px solid var(--border)',
-                                      color: '#ffffff',
-                                      padding: '0.2rem',
-                                      borderRadius: '4px',
-                                      textAlign: 'center',
-                                      fontSize: '0.85rem'
-                                    }}
-                                  />
-                                </td>
-                                <td style={{ padding: '0.3rem', textAlign: 'center' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.25rem' }}>
-                                    <button
-                                      type="button"
-                                      onClick={() => updateEditingOrderItemQuantity(item.productId, item.quantity - 1)}
-                                      style={{ width: '20px', height: '20px', backgroundColor: '#3b82f6', color: '#fff', border: 'none', borderRadius: '3px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold' }}
-                                    >
-                                      -
-                                    </button>
+                      {/* Cart Items List */}
+                      <div style={{ maxHeight: '280px', overflowY: 'auto', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '6px', backgroundColor: 'rgba(0,0,0,0.1)' }}>
+                        {(editingOrder.items || []).length === 0 ? (
+                          <div style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>السلة فارغة حالياً</div>
+                        ) : (
+                          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                            <thead>
+                              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.02)' }}>
+                                <th style={{ padding: '0.5rem', textAlign: 'right', fontSize: '0.85rem', color: '#94a3b8' }}>المنتج</th>
+                                <th style={{ padding: '0.5rem', textAlign: 'center', fontSize: '0.85rem', color: '#94a3b8', width: '90px' }}>السعر</th>
+                                <th style={{ padding: '0.5rem', textAlign: 'center', fontSize: '0.85rem', color: '#94a3b8', width: '100px' }}>الكمية</th>
+                                <th style={{ padding: '0.5rem', textAlign: 'left', fontSize: '0.85rem', color: '#94a3b8', width: '40px' }}></th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(editingOrder.items || []).map((item: any, idx: number) => (
+                                <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                                  <td style={{ padding: '0.5rem', fontSize: '0.9rem' }}>
+                                    <div style={{ fontWeight: 'bold' }}>{item.productName}</div>
+                                  </td>
+                                  <td style={{ padding: '0.3rem', textAlign: 'center' }}>
                                     <input
                                       type="number"
-                                      value={item.quantity || 1}
-                                      onChange={e => updateEditingOrderItemQuantity(item.productId, Number(e.target.value))}
+                                      value={item.unitPrice || 0}
+                                      onChange={e => updateEditingOrderItemPrice(item.productId, Number(e.target.value))}
                                       style={{
-                                        width: '40px',
+                                        width: '100%',
                                         backgroundColor: 'var(--background)',
                                         border: '1px solid var(--border)',
                                         color: '#ffffff',
@@ -6521,44 +7013,69 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                                         fontSize: '0.85rem'
                                       }}
                                     />
+                                  </td>
+                                  <td style={{ padding: '0.3rem', textAlign: 'center' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.25rem' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => updateEditingOrderItemQuantity(item.productId, item.quantity - 1)}
+                                        style={{ width: '20px', height: '20px', backgroundColor: '#3b82f6', color: '#fff', border: 'none', borderRadius: '3px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold' }}
+                                      >
+                                        -
+                                      </button>
+                                      <input
+                                        type="number"
+                                        value={item.quantity || 1}
+                                        onChange={e => updateEditingOrderItemQuantity(item.productId, Number(e.target.value))}
+                                        style={{
+                                          width: '40px',
+                                          backgroundColor: 'var(--background)',
+                                          border: '1px solid var(--border)',
+                                          color: '#ffffff',
+                                          padding: '0.2rem',
+                                          borderRadius: '4px',
+                                          textAlign: 'center',
+                                          fontSize: '0.85rem'
+                                        }}
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => updateEditingOrderItemQuantity(item.productId, item.quantity + 1)}
+                                        style={{ width: '20px', height: '20px', backgroundColor: '#3b82f6', color: '#fff', border: 'none', borderRadius: '3px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold' }}
+                                      >
+                                        +
+                                      </button>
+                                    </div>
+                                  </td>
+                                  <td style={{ padding: '0.5rem', textAlign: 'center' }}>
                                     <button
                                       type="button"
-                                      onClick={() => updateEditingOrderItemQuantity(item.productId, item.quantity + 1)}
-                                      style={{ width: '20px', height: '20px', backgroundColor: '#3b82f6', color: '#fff', border: 'none', borderRadius: '3px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold' }}
+                                      onClick={() => removeProductFromEditingOrder(item.productId)}
+                                      style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '1.1rem' }}
+                                      title="حذف المنتج"
                                     >
-                                      +
+                                      🗑️
                                     </button>
-                                  </div>
-                                </td>
-                                <td style={{ padding: '0.5rem', textAlign: 'center' }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => removeProductFromEditingOrder(item.productId)}
-                                    style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '1.1rem' }}
-                                    title="حذف المنتج"
-                                  >
-                                    🗑️
-                                  </button>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '1rem' }}>
-                  <button type="button" className={styles.controlButton} onClick={() => setEditingOrder(null)}>إلغاء</button>
-                  <button type="submit" className={styles.routeButton} disabled={isUpdating}>
-                    {isUpdating ? 'جاري الحفظ...' : 'حفظ التعديلات'}
-                  </button>
-                </div>
-              </form>
+                  <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '1rem' }}>
+                    <button type="button" className={styles.controlButton} onClick={() => setEditingOrder(null)}>إلغاء</button>
+                    <button type="submit" className={styles.routeButton} disabled={isUpdating}>
+                      {isUpdating ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
           </div>
-        </div>
         );
       })()}
 
@@ -6568,8 +7085,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           <div className={styles.notificationModal}>
             <div className={styles.notificationContent}>
               <p>{notificationModal.message}</p>
-              <button 
-                className={styles.notificationBtn} 
+              <button
+                className={styles.notificationBtn}
                 onClick={() => setNotificationModal({ show: false, message: '' })}
               >
                 حسناً
@@ -6585,14 +7102,14 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h2>اختيار شركة الشحن</h2>
-              <button 
+              <button
                 className={styles.closeButton}
                 onClick={() => setShowCompanyModal(false)}
               >
                 ×
               </button>
             </div>
-            
+
             <div className={styles.modalBody}>
               <div className={styles.companyList}>
                 {shippingCompanies.length === 0 ? (
@@ -6601,16 +7118,16 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   </div>
                 ) : (
                   shippingCompanies.map((company) => (
-                    <button 
+                    <button
                       key={company.id}
-                      className={styles.companyCard} 
+                      className={styles.companyCard}
                       onClick={() => handleCompanySelection(company)}
                       disabled={isSendingToDelivery}
-                      style={{ 
-                        background: 'transparent', border: '1px solid rgba(255,255,255,0.1)', 
-                        cursor: isSendingToDelivery ? 'not-allowed' : 'pointer', 
-                        width: '100%', textAlign: 'right', display: 'flex', 
-                        justifyContent: 'space-between', alignItems: 'center', 
+                      style={{
+                        background: 'transparent', border: '1px solid rgba(255,255,255,0.1)',
+                        cursor: isSendingToDelivery ? 'not-allowed' : 'pointer',
+                        width: '100%', textAlign: 'right', display: 'flex',
+                        justifyContent: 'space-between', alignItems: 'center',
                         opacity: isSendingToDelivery ? 0.5 : 1, padding: '1rem', borderRadius: '12px',
                         fontFamily: 'inherit', marginBottom: '1rem'
                       }}
@@ -6645,16 +7162,61 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
         <div className={styles.modalOverlay} onClick={() => setPrintModalState({ show: false, size: '' })}>
           <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h2>خيارات الطباعة</h2>
-              <button 
+              <h2>خيارات الطباعة ${printModalState.template === 'spire' ? '⚡ (نموذج سبير SPIRE)' : ''}</h2>
+              <button
                 className={styles.closeButton}
-                onClick={() => setPrintModalState({ show: false, size: '' })}
+                onClick={() => setPrintModalState({ show: false, size: '', template: 'spire' })}
               >
                 ×
               </button>
             </div>
-            
+
             <div className={styles.modalBody}>
+              {/* Template Switcher */}
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '8px',
+                marginBottom: '1rem',
+                padding: '4px',
+                backgroundColor: 'rgba(0,0,0,0.2)',
+                borderRadius: '10px'
+              }}>
+                <button
+                  type="button"
+                  onClick={() => setPrintModalState(prev => ({ ...prev, template: 'spire' }))}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border: printModalState.template === 'spire' ? '2px solid #0284c7' : '1px solid transparent',
+                    background: printModalState.template === 'spire' ? 'rgba(2, 132, 199, 0.25)' : 'transparent',
+                    color: printModalState.template === 'spire' ? '#38bdf8' : '#94a3b8',
+                    fontWeight: 'bold',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    fontSize: '0.85rem'
+                  }}
+                >
+                  ⚡ نموذج سبير (SPIRE)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrintModalState(prev => ({ ...prev, template: 'default' }))}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border: printModalState.template === 'default' ? '2px solid #3b82f6' : '1px solid transparent',
+                    background: printModalState.template === 'default' ? 'rgba(59, 130, 246, 0.25)' : 'transparent',
+                    color: printModalState.template === 'default' ? '#60a5fa' : '#94a3b8',
+                    fontWeight: 'bold',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    fontSize: '0.85rem'
+                  }}
+                >
+                  🏷️ نموذج الوساطة الافتراضي
+                </button>
+              </div>
               {/* Store Name Selection for Waybills */}
               <div style={{
                 background: 'rgba(255, 255, 255, 0.04)',
@@ -6681,7 +7243,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                     type="button"
                     onClick={() => {
                       setPrintStoreNameMode('auto');
-                      try { localStorage.setItem('waybill_store_name_mode', 'auto'); } catch(_) {}
+                      try { localStorage.setItem('waybill_store_name_mode', 'auto'); } catch (_) { }
                     }}
                     style={{
                       padding: '8px 10px',
@@ -6701,7 +7263,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                     type="button"
                     onClick={() => {
                       setPrintStoreNameMode('custom');
-                      try { localStorage.setItem('waybill_store_name_mode', 'custom'); } catch(_) {}
+                      try { localStorage.setItem('waybill_store_name_mode', 'custom'); } catch (_) { }
                     }}
                     style={{
                       padding: '8px 10px',
@@ -6727,7 +7289,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                       value={customPrintStoreName}
                       onChange={(e) => {
                         setCustomPrintStoreName(e.target.value);
-                        try { localStorage.setItem('default_waybill_store_name', e.target.value); } catch(_) {}
+                        try { localStorage.setItem('default_waybill_store_name', e.target.value); } catch (_) { }
                       }}
                       style={{
                         width: '100%',
@@ -6749,22 +7311,22 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                 هل تريد طباعة الملصق بالمبلغ الإجمالي أم الصافي؟
               </div>
               <div className={styles.companyList} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <button 
-                  className={styles.companyCard} 
-                  onClick={() => { handlePrintLabels(printModalState.size, true); setPrintModalState({ show: false, size: '' }); }}
-                  style={{ 
-                    background: 'rgba(16, 185, 129, 0.1)', border: '1px solid #10b981', 
+                <button
+                  className={styles.companyCard}
+                  onClick={() => { handlePrintLabels(printModalState.size, true, printModalState.template || 'spire'); setPrintModalState({ show: false, size: '', template: 'spire' }); }}
+                  style={{
+                    background: 'rgba(16, 185, 129, 0.1)', border: '1px solid #10b981',
                     cursor: 'pointer', width: '100%', textAlign: 'center', padding: '1rem', borderRadius: '12px',
                     fontFamily: 'inherit', color: '#10b981', fontWeight: 'bold', fontSize: '1.1rem'
                   }}
                 >
                   طباعة بالمبلغ الإجمالي (بدون خصم التوصيل)
                 </button>
-                <button 
-                  className={styles.companyCard} 
-                  onClick={() => { handlePrintLabels(printModalState.size, false); setPrintModalState({ show: false, size: '' }); }}
-                  style={{ 
-                    background: 'rgba(59, 130, 246, 0.1)', border: '1px solid #3b82f6', 
+                <button
+                  className={styles.companyCard}
+                  onClick={() => { handlePrintLabels(printModalState.size, false, printModalState.template || 'spire'); setPrintModalState({ show: false, size: '', template: 'spire' }); }}
+                  style={{
+                    background: 'rgba(59, 130, 246, 0.1)', border: '1px solid #3b82f6',
                     cursor: 'pointer', width: '100%', textAlign: 'center', padding: '1rem', borderRadius: '12px',
                     fontFamily: 'inherit', color: '#3b82f6', fontWeight: 'bold', fontSize: '1.1rem'
                   }}
@@ -6794,16 +7356,16 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               </p>
             </div>
             <div className={styles.modalFooter} style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
-              <button 
-                className={styles.submitButton} 
+              <button
+                className={styles.submitButton}
                 style={{ background: '#ef4444' }}
                 onClick={confirmDeleteOrder}
                 disabled={isUpdating}
               >
                 {isUpdating ? 'جاري الحذف...' : 'نعم، حذف'}
               </button>
-              <button 
-                className={styles.cancelButton} 
+              <button
+                className={styles.cancelButton}
                 onClick={() => setOrderToDelete(null)}
                 disabled={isUpdating}
               >
@@ -6824,9 +7386,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             </div>
             <div className={styles.modalBody} style={{ padding: '2rem' }}>
               <p style={{ fontSize: '1.1rem', marginBottom: '1rem' }}>هل أنت متأكد من رغبتك في حذف:</p>
-              <div style={{ 
-                background: 'rgba(239, 68, 68, 0.1)', 
-                padding: '1.5rem', 
+              <div style={{
+                background: 'rgba(239, 68, 68, 0.1)',
+                padding: '1.5rem',
                 borderRadius: '12px',
                 border: '1px solid rgba(239, 68, 68, 0.2)',
                 marginBottom: '1.5rem'
@@ -6839,16 +7401,16 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               </p>
             </div>
             <div className={styles.modalFooter} style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
-              <button 
-                className={styles.submitButton} 
+              <button
+                className={styles.submitButton}
                 style={{ background: '#ef4444', flex: 1 }}
                 onClick={confirmBulkDelete}
                 disabled={isUpdating}
               >
                 {isUpdating ? 'جاري الحذف...' : 'نعم، احذف الكل'}
               </button>
-              <button 
-                className={styles.cancelButton} 
+              <button
+                className={styles.cancelButton}
                 style={{ flex: 1 }}
                 onClick={() => setShowBulkDeleteModal(false)}
                 disabled={isUpdating}
@@ -6953,12 +7515,12 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             </div>
             <div className={styles.modalBody} style={{ padding: '2rem', textAlign: 'center' }}>
               <p style={{ fontSize: '1.1rem', marginBottom: '1rem' }}>
-                هل أنت متأكد من تغيير حالة <strong>{selectedOrderIds.length}</strong> طلبات إلى <br/>
-                <span style={{ 
+                هل أنت متأكد من تغيير حالة <strong>{selectedOrderIds.length}</strong> طلبات إلى <br />
+                <span style={{
                   display: 'inline-block',
                   marginTop: '1rem',
-                  padding: '0.5rem 1.5rem', 
-                  borderRadius: '2rem', 
+                  padding: '0.5rem 1.5rem',
+                  borderRadius: '2rem',
                   backgroundColor: statusMap[bulkStatusValue]?.bg || '#f1f5f9',
                   color: statusMap[bulkStatusValue]?.color || '#333',
                   fontWeight: 'bold',
@@ -6976,11 +7538,11 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               {(bulkStatusValue === 'delivered' || bulkStatusValue === 'shipped' || bulkStatusValue === 'partial') && (
                 <div style={{ marginTop: '1.5rem', textAlign: 'right', backgroundColor: 'var(--surface-hover)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border)' }}>
                   <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 'bold', color: 'var(--text-main)' }}>
-                    أي شركة توصيل استلمت/سلمت هذا الطلب؟ {bulkStatusValue === 'shipped' && <span style={{color: '#ef4444'}}>* إجباري</span>}
+                    أي شركة توصيل استلمت/سلمت هذا الطلب؟ {bulkStatusValue === 'shipped' && <span style={{ color: '#ef4444' }}>* إجباري</span>}
                   </label>
-                  <select 
-                    className={styles.input} 
-                    value={deliveryCompany} 
+                  <select
+                    className={styles.input}
+                    value={deliveryCompany}
                     onChange={(e) => {
                       setDeliveryCompany(e.target.value);
                       if (e.target.value !== 'أخرى') setCustomDeliveryCompany('');
@@ -6993,11 +7555,11 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                     <option value="أخرى">أخرى...</option>
                   </select>
                   {deliveryCompany === 'أخرى' && (
-                    <input 
-                      type="text" 
-                      className={styles.input} 
-                      style={{ marginTop: '0.5rem' }} 
-                      placeholder="اكتب اسم الشركة..." 
+                    <input
+                      type="text"
+                      className={styles.input}
+                      style={{ marginTop: '0.5rem' }}
+                      placeholder="اكتب اسم الشركة..."
                       value={customDeliveryCompany}
                       onChange={(e) => setCustomDeliveryCompany(e.target.value)}
                     />
@@ -7006,16 +7568,16 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               )}
             </div>
             <div className={styles.modalFooter} style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
-              <button 
-                className={styles.submitButton} 
+              <button
+                className={styles.submitButton}
                 onClick={() => confirmBulkStatusChange()}
                 disabled={isUpdating || ((bulkStatusValue === 'delivered' || bulkStatusValue === 'shipped' || bulkStatusValue === 'partial') && (!deliveryCompany || (deliveryCompany === 'أخرى' && !customDeliveryCompany)))}
                 style={{ flex: 1, opacity: ((bulkStatusValue === 'delivered' || bulkStatusValue === 'shipped' || bulkStatusValue === 'partial') && !deliveryCompany) ? 0.5 : 1 }}
               >
                 {isUpdating ? 'جاري التحديث...' : 'نعم، تحديث الحالة'}
               </button>
-              <button 
-                className={styles.cancelButton} 
+              <button
+                className={styles.cancelButton}
                 onClick={() => { setShowBulkStatusModal(false); setBulkStatusValue(''); }}
                 disabled={isUpdating}
                 style={{ flex: 1 }}
@@ -7045,13 +7607,13 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               <p style={{ textAlign: 'center', marginBottom: '1.5rem', color: 'var(--text-muted)' }}>
                 أنت على وشك تأكيد استلام <strong>{selectedOrderIds.length}</strong> طلبات. يرجى إدخال بيانات التسليم للتوثيق.
               </p>
-              
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
                 <div className={styles.formGroup}>
-                  <label className={styles.label}>اسم الموظف المستلم <span style={{color: 'red'}}>*</span></label>
-                  <select 
-                    className={styles.input} 
-                    value={receiverEmployee} 
+                  <label className={styles.label}>اسم الموظف المستلم <span style={{ color: 'red' }}>*</span></label>
+                  <select
+                    className={styles.input}
+                    value={receiverEmployee}
                     onChange={e => setReceiverEmployee(e.target.value)}
                     required
                   >
@@ -7063,11 +7625,11 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                 </div>
 
                 <div className={styles.formGroup}>
-                  <label className={styles.label}>اسم/رقم المندوب المُسلّم <span style={{color: 'red'}}>*</span></label>
-                  <input 
-                    type="text" 
-                    className={styles.input} 
-                    placeholder="مثال: علي المندوب أو 077..." 
+                  <label className={styles.label}>اسم/رقم المندوب المُسلّم <span style={{ color: 'red' }}>*</span></label>
+                  <input
+                    type="text"
+                    className={styles.input}
+                    placeholder="مثال: علي المندوب أو 077..."
                     value={deliveryAgent}
                     onChange={e => setDeliveryAgent(e.target.value)}
                     required
@@ -7076,9 +7638,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
                 <div className={styles.formGroup}>
                   <label className={styles.label}>إرفاق ملف الكشف (Excel أو PDF)</label>
-                  <input 
-                    type="file" 
-                    className={styles.input} 
+                  <input
+                    type="file"
+                    className={styles.input}
                     accept=".xlsx,.xls,.pdf"
                     onChange={e => {
                       if (e.target.files && e.target.files.length > 0) {
@@ -7094,16 +7656,16 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
               </div>
             </div>
             <div className={styles.modalFooter} style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
-              <button 
-                className={styles.submitButton} 
+              <button
+                className={styles.submitButton}
                 onClick={handleConfirmReturnReceipt}
                 disabled={isUpdating || !receiverEmployee || !deliveryAgent || isUploadingFile}
                 style={{ flex: 1, backgroundColor: '#f97316' }}
               >
                 {isUpdating || isUploadingFile ? 'جاري الحفظ...' : 'تأكيد وحفظ الكشف'}
               </button>
-              <button 
-                className={styles.cancelButton} 
+              <button
+                className={styles.cancelButton}
                 onClick={() => {
                   setShowReturnReceiptModal(false);
                   setReturnBatchFile(null);
@@ -7140,11 +7702,11 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                 <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                  {selectedBatchOrderIds.length > 0 
+                  {selectedBatchOrderIds.length > 0
                     ? `تم تحديد ${selectedBatchOrderIds.length} طلبات للطباعة`
                     : 'إذا لم تقم بتحديد أي طلب، ستتم طباعة كافة الطلبات في الكشف.'}
                 </span>
-                <button 
+                <button
                   onClick={() => {
                     if (selectedBatchOrderIds.length === selectedReturnBatch.orders?.length) {
                       setSelectedBatchOrderIds([]);
@@ -7173,75 +7735,76 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   {selectedReturnBatch.orders?.map((ord: any, idx: number) => {
                     const isSelected = selectedBatchOrderIds.includes(ord.id);
                     return (
-                    <tr key={idx} className={styles.tr} style={isSelected ? { backgroundColor: 'var(--surface-hover)' } : {}} onClick={() => {
-                      if (isSelected) {
-                        setSelectedBatchOrderIds(prev => prev.filter(id => id !== ord.id));
-                      } else {
-                        setSelectedBatchOrderIds(prev => [...prev, ord.id]);
-                      }
-                    }}>
-                      <td onClick={e => e.stopPropagation()}>
-                        <input 
-                          type="checkbox" 
-                          className={styles.checkbox} 
-                          checked={isSelected}
-                          onChange={(e) => {
-                            if (e.target.checked) setSelectedBatchOrderIds(prev => [...prev, ord.id]);
-                            else setSelectedBatchOrderIds(prev => prev.filter(id => id !== ord.id));
-                          }}
-                        />
-                      </td>
-                      <td style={{ fontWeight: 'bold' }}>#{ord.id?.slice(-6).toUpperCase()}</td>
-                      <td>{ord.customerName}</td>
-                      <td>{new Intl.NumberFormat('en-US').format(ord.totalAmount)} د.ع</td>
-                      <td>
-                        <span style={{ 
-                          padding: '0.2rem 0.5rem', 
-                          borderRadius: '1rem', 
-                          backgroundColor: statusMap[getStatusKey(ord)]?.bg || '#f1f5f9',
-                          color: statusMap[getStatusKey(ord)]?.color || '#333',
-                          fontSize: '0.75rem',
-                          fontWeight: 'bold'
-                        }}>
-                          {statusMap[getStatusKey(ord)]?.label || ord.status}
-                        </span>
-                      </td>
-                      <td onClick={e => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const fullOrder = orders.find(o => o.id === ord.id);
-                            if (fullOrder) {
-                              setSelectedOrder(fullOrder);
-                            } else {
-                              alert("لم يتم العثور على تفاصيل هذا الطلب.");
-                            }
-                          }}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            cursor: 'pointer',
-                            fontSize: '1.2rem',
-                            padding: '4px'
-                          }}
-                          title="عرض تفاصيل الطلب كاملة"
-                        >
-                          👁️
-                        </button>
-                      </td>
-                    </tr>
-                  )})}
+                      <tr key={idx} className={styles.tr} style={isSelected ? { backgroundColor: 'var(--surface-hover)' } : {}} onClick={() => {
+                        if (isSelected) {
+                          setSelectedBatchOrderIds(prev => prev.filter(id => id !== ord.id));
+                        } else {
+                          setSelectedBatchOrderIds(prev => [...prev, ord.id]);
+                        }
+                      }}>
+                        <td onClick={e => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            className={styles.checkbox}
+                            checked={isSelected}
+                            onChange={(e) => {
+                              if (e.target.checked) setSelectedBatchOrderIds(prev => [...prev, ord.id]);
+                              else setSelectedBatchOrderIds(prev => prev.filter(id => id !== ord.id));
+                            }}
+                          />
+                        </td>
+                        <td style={{ fontWeight: 'bold' }}>#{ord.id?.slice(-6).toUpperCase()}</td>
+                        <td>{ord.customerName}</td>
+                        <td>{new Intl.NumberFormat('en-US').format(ord.totalAmount)} د.ع</td>
+                        <td>
+                          <span style={{
+                            padding: '0.2rem 0.5rem',
+                            borderRadius: '1rem',
+                            backgroundColor: statusMap[getStatusKey(ord)]?.bg || '#f1f5f9',
+                            color: statusMap[getStatusKey(ord)]?.color || '#333',
+                            fontSize: '0.75rem',
+                            fontWeight: 'bold'
+                          }}>
+                            {statusMap[getStatusKey(ord)]?.label || ord.status}
+                          </span>
+                        </td>
+                        <td onClick={e => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const fullOrder = orders.find(o => o.id === ord.id);
+                              if (fullOrder) {
+                                setSelectedOrder(fullOrder);
+                              } else {
+                                alert("لم يتم العثور على تفاصيل هذا الطلب.");
+                              }
+                            }}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              cursor: 'pointer',
+                              fontSize: '1.2rem',
+                              padding: '4px'
+                            }}
+                            title="عرض تفاصيل الطلب كاملة"
+                          >
+                            👁️
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
             <div className={styles.modalFooter}>
-              <button 
-                className={styles.submitButton} 
+              <button
+                className={styles.submitButton}
                 onClick={() => {
-                  const ordersToPrint = selectedBatchOrderIds.length > 0 
+                  const ordersToPrint = selectedBatchOrderIds.length > 0
                     ? selectedReturnBatch.orders.filter((o: any) => selectedBatchOrderIds.includes(o.id))
                     : selectedReturnBatch.orders;
-                  
+
                   const printContent = `
                     <html dir="rtl">
                     <head>
@@ -7291,7 +7854,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                     printWin.focus();
                     setTimeout(() => { printWin.print(); printWin.close(); }, 250);
                   }
-                }} 
+                }}
                 style={{ backgroundColor: '#4b5563' }}
               >
                 {selectedBatchOrderIds.length > 0 ? 'طباعة المحدد' : 'طباعة الكشف'}
@@ -7305,8 +7868,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
       {showBulkSelectModal && (
         <div className={styles.modalOverlay} onClick={() => setShowBulkSelectModal(false)}>
           <div className={styles.modalContent} onClick={e => e.stopPropagation()} style={{
-            maxWidth: '650px', 
-            borderRadius: '24px', 
+            maxWidth: '650px',
+            borderRadius: '24px',
             padding: '2.5rem',
             backgroundColor: 'var(--surface)',
             border: '1px solid rgba(0,0,0,0.05)',
@@ -7314,7 +7877,7 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
           }}>
             <div className={styles.modalHeader} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
               <h3 style={{ margin: 0, color: 'var(--text-main)', fontSize: '1.4rem', fontWeight: '700', letterSpacing: '-0.5px' }}>تحديد متعدد (لصق المعرفات)</h3>
-              <button className={styles.closeButton} onClick={() => setShowBulkSelectModal(false)} style={{ background: 'var(--bg-card)', color: 'var(--text-muted)', border: 'none', borderRadius: '50%', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 2px 5px rgba(0,0,0,0.05)' }} onMouseOver={e => {e.currentTarget.style.background='#ef4444'; e.currentTarget.style.color='#fff';}} onMouseOut={e => {e.currentTarget.style.background='var(--bg-card)'; e.currentTarget.style.color='var(--text-muted)';}}>×</button>
+              <button className={styles.closeButton} onClick={() => setShowBulkSelectModal(false)} style={{ background: 'var(--bg-card)', color: 'var(--text-muted)', border: 'none', borderRadius: '50%', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 2px 5px rgba(0,0,0,0.05)' }} onMouseOver={e => { e.currentTarget.style.background = '#ef4444'; e.currentTarget.style.color = '#fff'; }} onMouseOut={e => { e.currentTarget.style.background = 'var(--bg-card)'; e.currentTarget.style.color = 'var(--text-muted)'; }}>×</button>
             </div>
             <div className={styles.modalBody}>
               <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem', fontSize: '1rem', lineHeight: '1.6' }}>
@@ -7346,21 +7909,21 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
                   boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.02), 0 2px 10px rgba(0,0,0,0.02)',
                   transition: 'all 0.3s'
                 }}
-                onFocus={(e) => { 
-                  e.target.style.borderColor = 'var(--primary)'; 
+                onFocus={(e) => {
+                  e.target.style.borderColor = 'var(--primary)';
                   e.target.style.backgroundColor = 'var(--surface)';
-                  e.target.style.boxShadow = '0 0 0 4px rgba(139, 92, 246, 0.15), inset 0 2px 6px rgba(0,0,0,0.01)'; 
+                  e.target.style.boxShadow = '0 0 0 4px rgba(139, 92, 246, 0.15), inset 0 2px 6px rgba(0,0,0,0.01)';
                 }}
-                onBlur={(e) => { 
-                  e.target.style.borderColor = 'rgba(0, 0, 0, 0.08)'; 
+                onBlur={(e) => {
+                  e.target.style.borderColor = 'rgba(0, 0, 0, 0.08)';
                   e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.5)';
-                  e.target.style.boxShadow = 'inset 0 2px 6px rgba(0,0,0,0.02), 0 2px 10px rgba(0,0,0,0.02)'; 
+                  e.target.style.boxShadow = 'inset 0 2px 6px rgba(0,0,0,0.02), 0 2px 10px rgba(0,0,0,0.02)';
                 }}
               />
             </div>
             <div className={styles.modalFooter} style={{ display: 'flex', gap: '0.8rem', flexWrap: 'wrap', justifyContent: 'flex-start', paddingTop: '1.5rem', marginTop: '1.5rem' }}>
               <button onClick={handleBulkSelectSubmit} style={{ padding: '0.8rem 1.2rem', backgroundColor: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '10px', fontWeight: 'bold', cursor: 'pointer', flex: 1, boxShadow: '0 4px 12px rgba(139, 92, 246, 0.3)', transition: 'all 0.2s' }}>تحديد الطلبات</button>
-              
+
               <button onClick={handleBulkSelectAndShow} style={{ padding: '0.8rem 1.2rem', backgroundColor: 'rgba(16, 185, 129, 0.1)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '10px', fontWeight: 'bold', cursor: 'pointer', flex: 1, transition: 'all 0.2s' }}>إظهار المحددة</button>
 
               <button onClick={handleBulkSelectInverse} style={{ padding: '0.8rem 1.2rem', backgroundColor: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '10px', fontWeight: 'bold', cursor: 'pointer', flex: 1, transition: 'all 0.2s' }}>تحديد غير المطابق</button>
@@ -7846,9 +8409,9 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             </div>
             <div className={styles.modalBody}>
               <div className={styles.formGroup}>
-                <label className={styles.label}>اسم الموظف المستلم <span style={{color: '#ef4444'}}>*</span></label>
-                <select 
-                  className={styles.input} 
+                <label className={styles.label}>اسم الموظف المستلم <span style={{ color: '#ef4444' }}>*</span></label>
+                <select
+                  className={styles.input}
                   value={singleReceiveEmployee}
                   onChange={(e) => setSingleReceiveEmployee(e.target.value)}
                   required
@@ -7862,8 +8425,8 @@ const [openFilterDropdown, setOpenFilterDropdown] = useState<string | null>(null
             </div>
             <div className={styles.modalFooter}>
               <button className={styles.cancelButton} onClick={() => setShowSingleReceiveModal(false)}>إلغاء</button>
-              <button 
-                className={styles.saveButton} 
+              <button
+                className={styles.saveButton}
                 onClick={confirmSingleReturnReceipt}
                 disabled={!singleReceiveEmployee || isUpdating}
               >

@@ -5,15 +5,35 @@
   "build": {
     "development": {
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "cache": {
+        "key": "v1"
+      }
     },
     "preview": {
       "distribution": "internal",
+      "channel": "production",
       "android": {
         "buildType": "apk"
+      },
+      "cache": {
+        "key": "v1-apk",
+        "paths": [
+          "node_modules",
+          ".gradle"
+        ]
       }
     },
-    "production": {}
+    "production": {
+      "channel": "production",
+      "cache": {
+        "key": "v1-prod",
+        "paths": [
+          "node_modules",
+          ".gradle"
+        ]
+      }
+    }
   },
   "submit": {
     "production": {}
