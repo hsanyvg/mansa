@@ -172,7 +172,8 @@ export default function UsersPage() {
         
         const mappingRef = doc(db, 'employee_mappings', editingId);
         const mappingData: any = {
-          employeeId: formData.linkedEmployeeId
+          employeeId: formData.linkedEmployeeId,
+          name: formData.name
         };
         if (formData.email) {
           mappingData.email = finalEmail;
@@ -257,7 +258,9 @@ export default function UsersPage() {
         batch.set(mappingRef, {
           adminUid: adminUid,
           employeeId: formData.linkedEmployeeId,
-          email: employeeEmail
+          email: employeeEmail,
+          name: formData.name,
+          permissions: { canChangeOrderStatus: true, canDeleteOrders: false }
         });
         
         batch.set(userRef, newData);

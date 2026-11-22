@@ -29,7 +29,14 @@ let Notifications = null;
 try {
   Notifications = require('expo-notifications');
   if (Notifications && typeof Notifications.setNotificationHandler === 'function') {
-      }
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+      }),
+    });
+  }
 } catch (e) {
   console.log('expo-notifications safe initialization notice:', e?.message);
 }
@@ -51,6 +58,7 @@ import {
   query as fsQuery, 
   where, 
   getDocs,
+  setDoc,
   limit,
   runTransaction,
   Timestamp,
@@ -278,6 +286,77 @@ export default function App() {
     }
     configureNotifications();
   }, []);
+  // Register Expo Push Token for Background Push Notifications
+  useEffect(() => {
+    async function registerDevicePushToken() {
+      if (!user?.uid) return;
+      const targetAdmin = adminUid || 'guAXkcygceeBkpwtFdf1n8O3dRX2';
+      try {
+        if (Notifications && typeof Notifications.getExpoPushTokenAsync === 'function') {
+          const { status } = await Notifications.getPermissionsAsync();
+          if (status !== 'granted') return;
+          const tokenData = await Notifications.getExpoPushTokenAsync({
+            projectId: '4ce17f86-2c69-4494-8912-4d94118dd1a5'
+          });
+          const pushToken = tokenData?.data;
+          if (pushToken) {
+            const tokenDocId = pushToken.replace(/[^a-zA-Z0-9]/g, '_');
+            const tokenRef = doc(db, 'users', targetAdmin, 'push_tokens', tokenDocId);
+            await setDoc(tokenRef, {
+              token: pushToken,
+              uid: user.uid,
+              name: isEmployee ? (loggedInSystemUserName || 'موظف') : 'المدير',
+              updatedAt: serverTimestamp(),
+              platform: Platform.OS
+            }, { merge: true });
+          }
+        }
+      } catch (e) {
+        console.log('Push token registration safe notice:', e?.message);
+      }
+    }
+    registerDevicePushToken();
+  }, [user, adminUid, isEmployee, loggedInSystemUserName]);
+
+  // Dispatch background push notifications via Expo Push Service
+  const sendRemotePushNotifications = async ({ title, body, data }) => {
+    try {
+      const targetAdmin = adminUid || 'guAXkcygceeBkpwtFdf1n8O3dRX2';
+      const tokensSnap = await getDocs(collection(db, 'users', targetAdmin, 'push_tokens'));
+      const tokens = [];
+      const currentUid = user?.uid;
+      tokensSnap.forEach(d => {
+        const t = d.data();
+        if (t.token && t.uid !== currentUid) {
+          tokens.push(t.token);
+        }
+      });
+      if (tokens.length === 0) return;
+
+      const messages = tokens.map(to => ({
+        to,
+        sound: 'default',
+        title: title || 'إشعار جديد',
+        body: body || '',
+        data: data || {},
+        priority: 'high',
+        channelId: 'default'
+      }));
+
+      await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Accept-encoding': 'gzip, deflate',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(messages),
+      });
+    } catch (err) {
+      console.log('Safe notice: Error dispatching remote push notifications:', err?.message);
+    }
+  };
+
 
   // Trigger Notification: shows in-app banner ("البردة") and triggers OS notification if available
   const triggerDeviceNotification = async ({ title, body, data }) => {
@@ -431,14 +510,28 @@ export default function App() {
     return () => unsub();
   }, [adminUid, user]);
 
-  // Notifications visible to the current user (excluding those cleared specifically by this user)
+  // Notifications visible to the current user (Instant optimistic clearance & background sync)
+  const [notificationsClearedAt, setNotificationsClearedAt] = useState(0);
+
+  useEffect(() => {
+    AsyncStorage.getItem('notificationsClearedAt').then(ts => {
+      if (ts) setNotificationsClearedAt(Number(ts));
+    }).catch(() => {});
+  }, []);
+
   const userVisibleNotifications = useMemo(() => {
     if (!user?.uid || !notificationsList) return [];
     return notificationsList.filter(n => {
+      // 1. Filter out if cleared before local timestamp
+      if (notificationsClearedAt && n.createdAt) {
+        const nTime = n.createdAt?.toDate ? n.createdAt.toDate().getTime() : (typeof n.createdAt === 'number' ? n.createdAt : 0);
+        if (nTime && nTime <= notificationsClearedAt) return false;
+      }
+      // 2. Filter out if cleared specifically by this user in database
       const cleared = Array.isArray(n.clearedBy) ? n.clearedBy : [];
       return !cleared.includes(user.uid);
     });
-  }, [notificationsList, user]);
+  }, [notificationsList, user, notificationsClearedAt]);
 
   // Unread count strictly for the current user
   const unreadNotificationsCount = useMemo(() => {
@@ -451,7 +544,8 @@ export default function App() {
 
   // Mark all as read strictly for current user
   const markAllNotificationsAsRead = async () => {
-    if (!user?.uid || !adminUid || userVisibleNotifications.length === 0) return;
+    if (!user?.uid || userVisibleNotifications.length === 0) return;
+    const targetAdmin = adminUid || 'guAXkcygceeBkpwtFdf1n8O3dRX2';
     try {
       const unread = userVisibleNotifications.filter(n => {
         const read = Array.isArray(n.readBy) ? n.readBy : [];
@@ -460,7 +554,7 @@ export default function App() {
       if (unread.length === 0) return;
       const batch = writeBatch(db);
       unread.slice(0, 50).forEach(n => {
-        const nRef = doc(db, 'users', adminUid, 'notifications', n.id);
+        const nRef = doc(db, 'users', targetAdmin, 'notifications', n.id);
         batch.update(nRef, {
           readBy: arrayUnion(user.uid)
         });
@@ -471,21 +565,34 @@ export default function App() {
     }
   };
 
-  // Clear/Dismiss notifications for current user (hides them only for this user; remains for other users!)
+  // Clear/Dismiss notifications (Instant 0ms UI disappearance + background database sync)
   const clearNotificationsForCurrentUser = async () => {
-    if (!user?.uid || !adminUid || userVisibleNotifications.length === 0) return;
+    if (userVisibleNotifications.length === 0) return;
+    const now = Date.now();
+    // 1. Optimistic instant clear: dismiss all visible notifications immediately!
+    setNotificationsClearedAt(now);
+    AsyncStorage.setItem('notificationsClearedAt', now.toString()).catch(() => {});
+    
+    // 2. Synchronize to Firestore in background without blocking the UI
+    const targetAdmin = adminUid || 'guAXkcygceeBkpwtFdf1n8O3dRX2';
     try {
-      const batch = writeBatch(db);
-      userVisibleNotifications.slice(0, 50).forEach(n => {
-        const nRef = doc(db, 'users', adminUid, 'notifications', n.id);
-        batch.update(nRef, {
-          clearedBy: arrayUnion(user.uid),
-          readBy: arrayUnion(user.uid)
+      if (user?.uid && targetAdmin) {
+        const batch = writeBatch(db);
+        userVisibleNotifications.slice(0, 50).forEach(n => {
+          const nRef = doc(db, 'users', targetAdmin, 'notifications', n.id);
+          if (!isEmployee) {
+            batch.delete(nRef);
+          } else {
+            batch.update(nRef, {
+              clearedBy: arrayUnion(user.uid),
+              readBy: arrayUnion(user.uid)
+            });
+          }
         });
-      });
-      await batch.commit();
+        await batch.commit();
+      }
     } catch (err) {
-      console.log('Error clearing notifications for user:', err);
+      console.log('Safe notice: Background notification clear sync error:', err?.message);
     }
   };
 
@@ -598,7 +705,7 @@ export default function App() {
       if (Array.isArray(ord.items)) {
         for (const item of ord.items) {
           if (item.productId) {
-            const prodRef = doc(db, 'users', adminUid, 'products', item.productId);
+            const prodRef = doc(db, 'users', targetAdmin, 'products', item.productId);
             const pSnap = await getDoc(prodRef);
             if (pSnap.exists()) {
               const pData = pSnap.data();
@@ -667,19 +774,21 @@ export default function App() {
   };
 
   const applyStatusChange = async (newStatus) => {
-    if (!statusChangeModal.order || !adminUid) return;
+    if (!statusChangeModal.order) return;
+    const targetAdmin = adminUid || 'guAXkcygceeBkpwtFdf1n8O3dRX2';
     if (!canChangeOrderStatus) {
       setAlertModal({ visible: true, message: 'عذراً، ليس لديك صلاحية تعديل حالة الطلب. يرجى مراجعة المسؤول.' });
       return;
     }
     const order = statusChangeModal.order;
+    const orderDocId = String(order.id || order.docId || order.receiptNumber);
     const oldStatus = order.status || 'pending';
     if (oldStatus === newStatus) {
       setStatusChangeModal({ visible: false, order: null });
       return;
     }
     try {
-      const oRef = doc(db, 'users', adminUid, 'orders', order.id);
+      const oRef = doc(db, 'users', targetAdmin, 'orders', orderDocId);
       await updateDoc(oRef, { 
         status: newStatus, 
         updatedAt: serverTimestamp() 
@@ -725,10 +834,23 @@ export default function App() {
         await updateDoc(sysUserRef, { isOnline: false, lastActive: serverTimestamp() });
       } catch(e){}
     }
+    try {
+      await AsyncStorage.multiRemove([
+        'cachedIsEmployee',
+        'cachedSystemUserName',
+        'cachedAdminUid',
+        'cachedEmployeeId'
+      ]);
+    } catch(e){}
+    setAdminUid(null);
+    setIsEmployee(false);
+    setLoggedInEmployeeId('');
+    setLoggedInSystemUserName('');
+    setUserPermissions({});
     await signOut(auth);
   };
 
-  // Listen for Auth changes
+  // Listen for Auth changes with instant employee cache & protection against admin leak
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (usr) => {
       if (usr) {
@@ -741,7 +863,18 @@ export default function App() {
              setSelectedEmployeeId(data.employeeId);
              setLoggedInEmployeeId(data.employeeId);
              setIsEmployee(true);
+             if (data.name) setLoggedInSystemUserName(data.name);
              setUserPermissions(data.permissions || {});
+
+             // Persist to AsyncStorage immediately so startup never flickers to 'المدير'
+             try {
+               await AsyncStorage.multiSet([
+                 ['cachedIsEmployee', 'true'],
+                 ['cachedSystemUserName', data.name || ''],
+                 ['cachedAdminUid', data.adminUid || ''],
+                 ['cachedEmployeeId', data.employeeId || '']
+               ]);
+             } catch(e){}
 
              // Realtime listener on mapping permissions
              onSnapshot(mappingRef, (snap) => {
@@ -755,7 +888,10 @@ export default function App() {
                 onSnapshot(sysUserRef, (snap) => {
                   if (snap.exists()) {
                     const sData = snap.data();
-                    if (sData.name) setLoggedInSystemUserName(sData.name);
+                    if (sData.name) {
+                      setLoggedInSystemUserName(sData.name);
+                      AsyncStorage.setItem('cachedSystemUserName', sData.name).catch(()=>{});
+                    }
                     if (sData.permissions) {
                       setUserPermissions(prev => ({ ...prev, ...sData.permissions }));
                     }
@@ -765,18 +901,58 @@ export default function App() {
              } catch(e){}
              
           } else {
-             setAdminUid(usr.uid);
-             setIsEmployee(false);
-             setUserPermissions({ canChangeOrderStatus: true, canDeleteOrders: true });
+             // Not in mapping document -> check if cached as employee before assuming admin
+             const cachedIsEmp = await AsyncStorage.getItem('cachedIsEmployee');
+             if (cachedIsEmp === 'true') {
+               const [cAdmin, cName, cEmpId] = await Promise.all([
+                 AsyncStorage.getItem('cachedAdminUid'),
+                 AsyncStorage.getItem('cachedSystemUserName'),
+                 AsyncStorage.getItem('cachedEmployeeId')
+               ]);
+               if (cAdmin) setAdminUid(cAdmin);
+               if (cName) setLoggedInSystemUserName(cName);
+               if (cEmpId) {
+                 setSelectedEmployeeId(cEmpId);
+                 setLoggedInEmployeeId(cEmpId);
+               }
+               setIsEmployee(true);
+             } else {
+               setAdminUid(usr.uid);
+               setIsEmployee(false);
+               setUserPermissions({ canChangeOrderStatus: true, canDeleteOrders: true });
+             }
           }
         } catch(err) {
            console.log("Error checking mapping", err);
-           setAdminUid(usr.uid);
-           setIsEmployee(false);
+           try {
+             const cachedIsEmp = await AsyncStorage.getItem('cachedIsEmployee');
+             if (cachedIsEmp === 'true') {
+               const [cAdmin, cName, cEmpId] = await Promise.all([
+                 AsyncStorage.getItem('cachedAdminUid'),
+                 AsyncStorage.getItem('cachedSystemUserName'),
+                 AsyncStorage.getItem('cachedEmployeeId')
+               ]);
+               if (cAdmin) setAdminUid(cAdmin);
+               if (cName) setLoggedInSystemUserName(cName);
+               if (cEmpId) {
+                 setSelectedEmployeeId(cEmpId);
+                 setLoggedInEmployeeId(cEmpId);
+               }
+               setIsEmployee(true);
+             } else {
+               setAdminUid(usr.uid);
+               setIsEmployee(false);
+             }
+           } catch(e) {
+             setAdminUid(usr.uid);
+             setIsEmployee(false);
+           }
         }
       } else {
         setAdminUid(null);
         setIsEmployee(false);
+        setLoggedInEmployeeId('');
+        setLoggedInSystemUserName('');
       }
       setUser(usr);
       setAuthLoading(false);
@@ -975,18 +1151,61 @@ export default function App() {
     return null;
   };
 
-  const executeAdvancedSearch = () => {
-    const hasSearchCriteria = !!(advSearchGov || advSearchMonth || advSearchYear || advSearchDateFrom || advSearchDateTo || advSearchReceipt || advSearchPhone || advSearchStatus);
+  const executeAdvancedSearch = async () => {
+    const hasSearchCriteria = !!(advSearchGov || advSearchMonth || advSearchYear || advSearchDateFrom || advSearchDateTo || advSearchReceipt || advSearchPhone || advSearchStatus || advSearchName);
     if (!hasSearchCriteria && !selectedGridStatus) {
       setAdvancedSearchResults([]);
       return;
     }
 
-    const result = orders.filter((ord) => {
+    let serverMatches = [];
+    if (adminUid && (advSearchReceipt?.trim() || advSearchPhone?.trim())) {
+      try {
+        if (advSearchReceipt?.trim()) {
+          const term = advSearchReceipt.trim();
+          const qReceipt = fsQuery(collection(db, 'users', adminUid, 'orders'), where('receiptNumber', '==', term));
+          const snapR = await getDocs(qReceipt);
+          snapR.forEach(d => serverMatches.push({ id: d.id, ...d.data() }));
+
+          if (serverMatches.length === 0) {
+            const docRef = doc(db, 'users', adminUid, 'orders', term);
+            const docSnap = await getDoc(docRef);
+            if (docSnap.exists()) serverMatches.push({ id: docSnap.id, ...docSnap.data() });
+          }
+        }
+
+        if (advSearchPhone?.trim()) {
+          const termP = advSearchPhone.trim();
+          const qPhone = fsQuery(collection(db, 'users', adminUid, 'orders'), where('customerPhone', '==', termP));
+          const snapP = await getDocs(qPhone);
+          snapP.forEach(d => {
+            if (!serverMatches.some(m => m.id === d.id)) {
+              serverMatches.push({ id: d.id, ...d.data() });
+            }
+          });
+        }
+      } catch (e) {
+        console.log('Server search in advSearch error:', e);
+      }
+    }
+
+    // Combine local orders with any server matches to guarantee complete search
+    const combinedOrdersMap = new Map();
+    orders.forEach(o => combinedOrdersMap.set(o.id, o));
+    serverMatches.forEach(o => combinedOrdersMap.set(o.id, o));
+    const combinedOrders = Array.from(combinedOrdersMap.values());
+
+    const result = combinedOrders.filter((ord) => {
       let match = true;
       
       if (advSearchGov && advSearchGov.trim()) {
         if (!String(ord.governorate || '').toLowerCase().includes(advSearchGov.toLowerCase().trim())) match = false;
+      }
+
+      if (advSearchName && advSearchName.trim()) {
+        const term = advSearchName.toLowerCase().trim();
+        const cName = String(ord.customerName || ord.systemUser || ord.employeeName || '').toLowerCase();
+        if (!cName.includes(term)) match = false;
       }
       
       const orderDateObj = parseOrderDate(ord);
@@ -1026,7 +1245,10 @@ export default function App() {
       }
       
       if (advSearchReceipt && advSearchReceipt.trim()) {
-        if (!String(ord.receiptNumber || ord.id || '').toLowerCase().includes(advSearchReceipt.toLowerCase().trim())) match = false;
+        const rTerm = advSearchReceipt.toLowerCase().trim();
+        const recNum = String(ord.receiptNumber || '').toLowerCase();
+        const ordId = String(ord.id || '').toLowerCase();
+        if (!recNum.includes(rTerm) && !ordId.includes(rTerm)) match = false;
       }
       
       if (advSearchPhone && advSearchPhone.trim()) {
@@ -1134,17 +1356,28 @@ export default function App() {
     "دهوك", "السليمانية", "بابل", "كربلاء"
   ];
 
-  // Load Saved Employee
+  // Load Saved Employee & Auth Session Cache (Zero flicker on startup)
   useEffect(() => {
-    const loadEmployee = async () => {
+    const loadCachedSession = async () => {
       try {
-        const saved = await AsyncStorage.getItem('selectedEmployeeId');
+        const [saved, cachedIsEmp, cachedName, cachedAdmin] = await Promise.all([
+          AsyncStorage.getItem('selectedEmployeeId'),
+          AsyncStorage.getItem('cachedIsEmployee'),
+          AsyncStorage.getItem('cachedSystemUserName'),
+          AsyncStorage.getItem('cachedAdminUid')
+        ]);
         if (saved) setSelectedEmployeeId(saved);
+        if (cachedIsEmp === 'true') {
+          setIsEmployee(true);
+          if (cachedName) setLoggedInSystemUserName(cachedName);
+          if (cachedAdmin) setAdminUid(cachedAdmin);
+          if (saved) setLoggedInEmployeeId(saved);
+        }
       } catch (err) {
         console.log("AsyncStorage error:", err);
       }
     };
-    loadEmployee();
+    loadCachedSession();
   }, []);
 
   // Date Range Helper
@@ -2005,7 +2238,7 @@ export default function App() {
         bookingEmployeeName: employees.find(e => e.id === orderBookingEmployeeId)?.name || 'مجهول',
         employeeId: loggedInEmployeeId || 'admin',
         employeeName: currentActor,
-        customerName: currentActor,
+        customerName: customerName.trim() || currentActor,
         systemUser: currentActor,
         customerPhone: customerPhone,
         customerPhone2: customerPhone2,
@@ -2055,7 +2288,7 @@ export default function App() {
         const productData = item.product;
         if (productData.isComposite && productData.composition) {
           for (const component of productData.composition) {
-            const rawProdRef = doc(db, 'users', adminUid, 'products', component.itemId);
+            const rawProdRef = doc(db, 'users', targetAdmin, 'products', component.itemId);
             const rawSnap = await getDoc(rawProdRef);
             if (rawSnap.exists()) {
               const rawData = rawSnap.data();
@@ -2071,7 +2304,7 @@ export default function App() {
             }
           }
         } else {
-          const prodRef = doc(db, 'users', adminUid, 'products', item.product.id);
+          const prodRef = doc(db, 'users', targetAdmin, 'products', item.product.id);
           const prodSnap = await getDoc(prodRef);
           if (prodSnap.exists()) {
             const prodData = prodSnap.data();
@@ -2233,6 +2466,7 @@ export default function App() {
 
   const handleEditSubmit = async () => {
     setHasAttemptedSubmit(true);
+    const targetAdmin = adminUid || 'guAXkcygceeBkpwtFdf1n8O3dRX2';
 
     if (!user) {
       setAlertModal({ visible: true, message: 'يرجى تسجيل الدخول أولاً.' });
@@ -2258,7 +2492,7 @@ export default function App() {
 
     setIsSubmitting(true);
     try {
-      const orderRef = doc(db, 'users', adminUid, 'orders', editingOrderId);
+      const orderRef = doc(db, 'users', targetAdmin, 'orders', String(editingOrderId));
       const batch = writeBatch(db);
       
       const updates = {
@@ -2296,7 +2530,7 @@ export default function App() {
         ? `تم تعديل بيانات الطلب وتغيير الحالة من "${oldStatusLabel}" إلى "${newStatusLabel}" بواسطة الموظف ${actor} عبر تطبيق الهاتف`
         : `تم تعديل بيانات الطلب بواسطة الموظف ${actor} عبر تطبيق الهاتف`;
 
-      const logsRef = collection(db, 'users', adminUid, 'orders', editingOrderId.toString(), 'logs');
+      const logsRef = collection(db, 'users', targetAdmin, 'orders', String(editingOrderId), 'logs');
       batch.set(doc(logsRef), {
         action: statusChanged ? 'تغيير حالة' : 'تعديل يدوي',
         details: logDetails,
@@ -2326,7 +2560,7 @@ export default function App() {
         const productData = { isComposite: oldItem.isComposite, composition: oldItem.composition, id: oldItem.productId };
         if (productData.isComposite && productData.composition) {
           for (const component of productData.composition) {
-            const rawProdRef = doc(db, 'users', adminUid, 'products', component.itemId);
+            const rawProdRef = doc(db, 'users', targetAdmin, 'products', component.itemId);
             const rawSnap = await getDoc(rawProdRef);
             if (rawSnap.exists()) {
               const rawData = rawSnap.data();
@@ -2340,7 +2574,7 @@ export default function App() {
             }
           }
         } else {
-          const prodRef = doc(db, 'users', adminUid, 'products', oldItem.productId);
+          const prodRef = doc(db, 'users', targetAdmin, 'products', oldItem.productId);
           const prodSnap = await getDoc(prodRef);
           if (prodSnap.exists()) {
             const prodData = prodSnap.data();
@@ -2360,7 +2594,7 @@ export default function App() {
         const productData = item.product;
         if (productData.isComposite && productData.composition) {
           for (const component of productData.composition) {
-            const rawProdRef = doc(db, 'users', adminUid, 'products', component.itemId);
+            const rawProdRef = doc(db, 'users', targetAdmin, 'products', component.itemId);
             const rawSnap = await getDoc(rawProdRef);
             if (rawSnap.exists()) {
               const rawData = rawSnap.data();
@@ -2376,7 +2610,7 @@ export default function App() {
             }
           }
         } else {
-          const prodRef = doc(db, 'users', adminUid, 'products', item.product.id);
+          const prodRef = doc(db, 'users', targetAdmin, 'products', item.product.id);
           const prodSnap = await getDoc(prodRef);
           if (prodSnap.exists()) {
             const prodData = prodSnap.data();
@@ -3962,11 +4196,11 @@ export default function App() {
                   justifyContent: 'center',
                   gap: 8
                 }}
-                onPress={() => { 
+                onPress={async () => { 
                   Keyboard.dismiss();
                   setSelectedGridStatus(null); 
-                  executeAdvancedSearch(); 
                   setIsSearchModalVisible(true);
+                  await executeAdvancedSearch();
                 }}
               >
                 <Svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><Circle cx="11" cy="11" r="8" /><Path d="m21 21-4.3-4.3" /></Svg>
