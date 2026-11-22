@@ -194,6 +194,25 @@ export default function App() {
     checkUpdates();
   }, []);
 
+  const handleManualCheckUpdates = async () => {
+    try {
+      if (__DEV__) {
+        Alert.alert('وضع التطوير', 'أنت حالياً في وضع التطوير المحلي.');
+        return;
+      }
+      const update = await Updates.checkForUpdateAsync();
+      if (update.isAvailable) {
+        Alert.alert('تحديث متوفر 🚀', 'تم العثور على تحديث جديد، جارٍ التحميل الآن...');
+        await Updates.fetchUpdateAsync();
+        await Updates.reloadAsync();
+      } else {
+        Alert.alert('أحدث إصدار ✨', 'أنت تستخدم أحدث نسخة محدثة من التطبيق بالفعل.');
+      }
+    } catch (err) {
+      Alert.alert('فحص التحديثات', 'التطبيق يعمل بآخر نسخة، أو تعذر الاتصال بخادم التحديثات.');
+    }
+  };
+
   const [activeTab, setActiveTab] = useState('orders');
   const [productsTab, setProductsTab] = useState('products');
   const [completedSearchQuery, setCompletedSearchQuery] = useState('');
@@ -4672,6 +4691,12 @@ export default function App() {
                 <Text style={styles.settingLabel}>إصدار التطبيق:</Text>
                 <Text style={styles.settingValue}>v1.2.0 (رقم البناء 48)</Text>
               </View>
+              <TouchableOpacity 
+                style={[styles.profileSwitchBtn, { backgroundColor: 'rgba(59, 130, 246, 0.1)', borderColor: '#3b82f6', marginTop: 10 }]} 
+                onPress={handleManualCheckUpdates}
+              >
+                <Text style={[styles.profileSwitchBtnText, { color: '#3b82f6' }]}>🔄 فحص التحديثات الآن</Text>
+              </TouchableOpacity>
               <View style={{ width: '100%', height: 1, backgroundColor: isLightMode ? '#e2e8f0' : 'rgba(255, 255, 255, 0.05)', marginVertical: 8 }} />
               <View style={{ width: '100%', alignItems: 'flex-end' }}>
                 <Text style={styles.settingLabel}>عن منصة منسا:</Text>
