@@ -130,6 +130,8 @@ export default function OrderEntryPage() {
   const [aiBridgeUrl, setAiBridgeUrl] = useState<string>('https://ais-dev-cpneyqzpaair6eln3zyha6-241357430663.europe-west2.run.app/api/v1/chat');
   const [showAiSettings, setShowAiSettings] = useState<boolean>(false);
   const [aiSource, setAiSource] = useState<string>('');
+  const [isAdvancedOpen, setIsAdvancedOpen] = useState<boolean>(false);
+  const [quickAiText, setQuickAiText] = useState<string>('');
 
   const [baseProducts, setBaseProducts] = useState<Product[]>([]);
   const [compositeProductsData, setCompositeProductsData] = useState<any[]>([]);
@@ -571,6 +573,75 @@ export default function OrderEntryPage() {
       message: '✨ تم تعبئة بيانات الزبون بالذكاء الاصطناعي بنجاح! يمكنك الآن اختيار المنتجات يدوياً وتعديل أي حقل.'
     });
   };
+
+  const handleQuickAiExtract = async () => {
+    if (!quickAiText.trim()) {
+      setNotificationModal({ show: true, message: 'يرجى لصق نص المحادثة أولاً في الخانة المخصصة.' });
+      return;
+    }
+    setIsAiLoading(true);
+    try {
+      const res = await fetch('/api/ai/parse-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: quickAiText })
+      });
+      const resJson = await res.json();
+      if (!res.ok || !resJson.ok) {
+        throw new Error(resJson.error || 'تعذر استخراج بيانات الطلب');
+      }
+
+      const emp = employees.find(e => e.id === selectedEmployeeId);
+      const bookingEmp = employees.find(e => e.id === selectedBookingEmployeeId);
+      const systemUserName = bookingEmp?.name || emp?.name || auth.currentUser?.displayName || 'المدير';
+
+      const rawGov = (resJson.data?.governorate || '').trim().toLowerCase();
+      let matchedGov = governoratesList.find(g => {
+        const baseG = g.split(' ')[0].toLowerCase();
+        return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
+      }) || resJson.data?.governorate || 'بغداد';
+
+      setFormData(prev => ({
+        ...prev,
+        customerName: systemUserName,
+        customerPhone: resJson.data?.customerPhone || prev.customerPhone,
+        customerPhone2: resJson.data?.customerPhone2 || prev.customerPhone2,
+        governorate: matchedGov || prev.governorate,
+        region: resJson.data?.region || prev.region,
+        notes: resJson.data?.notes ? (prev.notes ? `${prev.notes} | ${resJson.data.notes}` : resJson.data.notes) : prev.notes,
+      }));
+
+      if (resJson.data?.totalPrice && resJson.data.totalPrice > 0) {
+        setManualTotal(resJson.data.totalPrice.toString());
+      }
+
+      setQuickAiText('');
+      setNotificationModal({
+        show: true,
+        message: '✨ تم استخراج وتعبئة بيانات الزبون بالذكاء الاصطناعي بنجاح! يمكنك الآن اختيار المنتجات وتعديل أي حقل.'
+      });
+    } catch (err: any) {
+      setAiRawText(quickAiText);
+      setShowAiModal(true);
+      setAiError(err?.message || 'حدث خطأ، تم فتح النافذة للمراجعة والمحاولة مجدداً');
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        const submitBtn = document.getElementById('orderSubmitBtn') as HTMLButtonElement | null;
+        if (submitBtn) {
+          submitBtn.click();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
 
   // Search logic
   const filteredProducts = products.filter(p => {
@@ -1111,11 +1182,43 @@ export default function OrderEntryPage() {
   return (
     <div className={styles.container}>
       
+      {/* Sleek Top Header Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', background: 'rgba(15, 23, 42, 0.8)', padding: '1rem 1.5rem', borderRadius: '12px', border: '1px solid rgba(255, 255, 255, 0.1)', flexWrap: 'wrap', gap: '1rem', boxShadow: '0 4px 20px rgba(0,0,0,0.3)' }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: '1.4rem', color: '#fff', fontWeight: 'bold' }}>✍️ إدخال الطلبات والمبيعات</h1>
-          <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#94a3b8' }}>اختر بين الإدخال الفردي المفصل للزبائن، أو تسجيل المبيعات الواصلة السريعة دفعة واحدة</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: '1.35rem', color: '#fff', fontWeight: 'bold' }}>✍️ إدخال الطلبات والمبيعات</h1>
+            <p style={{ margin: '4px 0 0 0', fontSize: '0.82rem', color: '#94a3b8' }}>إدخال سريع ومريح للطلبات اليومية مع ربط مباشر بالذكاء الاصطناعي والمخزن</p>
+          </div>
+
+          {/* Compact Employee & Date Status Badges */}
+          {(() => {
+            const emp = employees.find(e => e.id === selectedEmployeeId);
+            const bookingEmp = employees.find(e => e.id === selectedBookingEmployeeId);
+            return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div className={styles.headerEmployeePill} title="مُدخل ومسؤول النظام">
+                  <span style={{ color: '#c4b5fd' }}>👤 المُدخل:</span>
+                  <strong style={{ color: '#fff' }}>{emp?.name || 'غير محدد'}</strong>
+                </div>
+                <div className={styles.headerEmployeePill} title="موظف الحجز">
+                  <span style={{ color: '#60a5fa' }}>📌 الحجز:</span>
+                  <strong style={{ color: '#fff' }}>{bookingEmp?.name || 'غير محدد'}</strong>
+                </div>
+                {customDate !== new Date().toISOString().split('T')[0] ? (
+                  <div className={styles.headerEmployeePill} style={{ border: '1px solid #fbbf24', color: '#fbbf24' }}>
+                    <span>⚠️ أثر رجعي:</span>
+                    <strong>{customDate}</strong>
+                  </div>
+                ) : (
+                  <div className={styles.headerEmployeePill} style={{ border: '1px solid #10b981', color: '#10b981' }}>
+                    <span>📅 تاريخ اليوم</span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
+
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
           <button 
             type="button"
@@ -1124,7 +1227,7 @@ export default function OrderEntryPage() {
               setAiError('');
             }}
             style={{ 
-              padding: '0.7rem 1.25rem', 
+              padding: '0.65rem 1.15rem', 
               background: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #d946ef 100%)', 
               color: '#fff', 
               fontWeight: 'bold', 
@@ -1133,492 +1236,538 @@ export default function OrderEntryPage() {
               cursor: 'pointer', 
               display: 'flex', 
               alignItems: 'center', 
-              gap: '8px', 
+              gap: '6px', 
               boxShadow: '0 4px 15px rgba(139, 92, 246, 0.4)', 
-              fontSize: '0.95rem' 
+              fontSize: '0.9rem' 
             }}
           >
-            <span style={{ fontSize: '1.15rem' }}>✨</span>
-            <span>إدخال ذكي بالذكاء الاصطناعي (AI)</span>
+            <span>✨ نافذة الذكاء الاصطناعي (AI)</span>
           </button>
           <button 
             type="button"
             onClick={() => setShowQuickSaleModal(true)}
-            style={{ padding: '0.7rem 1.25rem', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#fff', fontWeight: 'bold', border: 'none', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 15px rgba(245, 158, 11, 0.35)', fontSize: '0.95rem' }}
+            style={{ padding: '0.65rem 1.15rem', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#fff', fontWeight: 'bold', border: 'none', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', boxShadow: '0 4px 15px rgba(245, 158, 11, 0.35)', fontSize: '0.9rem' }}
           >
-            <span>⚡ مبيعات واصلة سريعة (بدون أسماء)</span>
+            <span>⚡ مبيعات واصلة سريعة</span>
           </button>
           <button 
             type="button"
             onClick={() => setShowExcelModal(true)}
-            style={{ padding: '0.7rem 1.1rem', background: 'rgba(255, 255, 255, 0.08)', color: '#cbd5e1', fontWeight: 'bold', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}
+            style={{ padding: '0.65rem 1rem', background: 'rgba(255, 255, 255, 0.08)', color: '#cbd5e1', fontWeight: 'bold', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.88rem' }}
           >
             <span>📥 استيراد Excel</span>
           </button>
+          <Link 
+            href="/orders/list"
+            style={{ padding: '0.65rem 1rem', background: 'rgba(255, 255, 255, 0.08)', color: '#cbd5e1', fontWeight: 'bold', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: '8px', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.88rem' }}
+          >
+            <span>📋 قائمة الطلبات</span>
+          </Link>
         </div>
       </div>
 
       <div className={styles.contentWrapper}>
-      <div className={styles.mainLayout}>
-        <div className={`${styles.formSection} ${hasGlobalError ? styles.formWrapperError : ''}`}>
-          <form onSubmit={handleSubmit}>
-          
-          {/* Compact Integrated Date Banner */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', marginBottom: '1rem', background: 'rgba(30, 41, 59, 0.6)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.08)', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <span style={{ color: '#94a3b8', fontSize: '0.85rem', fontWeight: 'bold' }}>📅 تاريخ تسجيل الطلب (لإحصائيات الأيام السابقة):</span>
+        <div className={styles.mainLayout}>
+          <div className={`${styles.formSection} ${hasGlobalError ? styles.formWrapperError : ''}`} style={{ padding: '1.25rem 1.5rem' }}>
+            
+            {/* Quick AI Paste Box */}
+            <div className={styles.quickAiContainer}>
+              <span style={{ fontSize: '1.25rem' }}>🪄</span>
               <input 
-                type="date"
-                className={styles.input}
-                value={customDate}
-                onChange={(e) => setCustomDate(e.target.value)}
-                style={{ width: 'auto', padding: '0.35rem 0.7rem', borderColor: customDate === new Date().toISOString().split('T')[0] ? 'rgba(255,255,255,0.15)' : '#10b981', background: 'rgba(0,0,0,0.4)', color: customDate === new Date().toISOString().split('T')[0] ? '#fff' : '#10b981', fontWeight: 'bold', borderRadius: '6px', fontSize: '0.85rem' }}
+                type="text"
+                className={styles.quickAiInput}
+                placeholder="لصق سريع: الصق رسالة الزبون من الواتساب هنا واضغط Enter لاستخراج البيانات وتعبئتها فوراً..."
+                value={quickAiText}
+                onChange={(e) => setQuickAiText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleQuickAiExtract();
+                  }
+                }}
               />
-              {customDate !== new Date().toISOString().split('T')[0] && (
-                <span style={{ color: '#fbbf24', fontSize: '0.8rem', background: 'rgba(251, 191, 36, 0.15)', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold' }}>
-                  ⚠️ أثر رجعي ({customDate})
-                </span>
-              )}
-            </div>
-            {customDate !== new Date().toISOString().split('T')[0] && (
               <button 
                 type="button"
-                onClick={() => setCustomDate(new Date().toISOString().split('T')[0])}
-                style={{ padding: '0.35rem 0.75rem', background: '#10b981', color: '#000', fontWeight: 'bold', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem' }}
+                className={styles.quickAiBtn}
+                disabled={isAiLoading || !quickAiText.trim()}
+                onClick={handleQuickAiExtract}
               >
-                تاريخ اليوم 🟢
+                {isAiLoading ? '⏳ جاري الاستخراج...' : '⚡ استخراج فوري'}
               </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', background: 'rgba(139, 92, 246, 0.05)', padding: '1rem', borderRadius: '8px', border: '1px solid rgba(139, 92, 246, 0.2)' }}>
-            <div className={styles.formGroup} style={{ flex: 1, marginBottom: 0 }}>
-              <label className={styles.label} style={{ color: '#c4b5fd' }}>مُدخل الطلب (عنده النظام) *</label>
-              <select 
-                className={styles.input}
-                value={selectedEmployeeId}
-                onChange={(e) => {
-                  setSelectedEmployeeId(e.target.value);
-                  localStorage.setItem('selectedEmployeeId', e.target.value);
-                }}
-                required
-              >
-                <option value="">-- اختر موظف الإدخال --</option>
-                {employees.map(emp => (
-                  <option key={emp.id} value={emp.id}>{emp.name}</option>
-                ))}
-              </select>
             </div>
-            
-            <div className={styles.formGroup} style={{ flex: 1, marginBottom: 0 }}>
-              <label className={styles.label} style={{ color: '#60a5fa' }}>موظف الحجز (منزل الطلب) *</label>
-              <select 
-                className={styles.input}
-                value={selectedBookingEmployeeId}
-                onChange={(e) => {
-                  setSelectedBookingEmployeeId(e.target.value);
-                  localStorage.setItem('selectedBookingEmployeeId', e.target.value);
-                }}
-                required
-              >
-                <option value="">-- اختر موظف الحجز --</option>
-                {employees.map(emp => (
-                  <option key={emp.id} value={emp.id}>{emp.name}</option>
-                ))}
-              </select>
-            </div>
-          </div>
 
-          <div className={styles.formGroup} style={{ display: 'none' }}>
-            <label className={styles.label}>اسم الزبون</label>
-            <input 
-              id="customerName"
-              type="text" 
-              name="customerName"
-              className={getInputClass('customerName')}
-              value={formData.customerName}
-              onChange={handleChange}
-              onKeyDown={(e) => handleKeyDownForm(e, 'customerPhone')}
-              autoComplete="off"
-            />
-          </div>
+            <form onSubmit={handleSubmit}>
+              
+              {/* Phone Field with Live Status and History */}
+              <div style={{ marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <label className={styles.compactFieldLabel}>
+                    <span>📞 هاتف الزبون الأساسي *</span>
+                  </label>
+                  {(() => {
+                    const pInfo = normalizeIraqiPhone(formData.customerPhone);
+                    if (!formData.customerPhone) return null;
+                    if (pInfo.warning) {
+                      return <span style={{ color: '#f87171', fontSize: '0.78rem', fontWeight: 'bold' }}>{pInfo.warning}</span>;
+                    }
+                    if (pInfo.isValid) {
+                      return <span style={{ color: '#4ade80', fontSize: '0.78rem', fontWeight: 'bold' }}>✓ رقم صحيح (11 رقم)</span>;
+                    }
+                    return null;
+                  })()}
+                </div>
 
-          <div className={styles.formGroup}>
-            <label className={styles.label}>هاتف الزبون</label>
-            <div className={styles.searchableSelectContainer}>
-              <div className={styles.inputWrapper}>
-                <input 
-                  id="customerPhone"
-                  type="text" 
-                  name="customerPhone"
-                  className={getInputClass('customerPhone')} 
-                  value={formData.customerPhone}
-                  onChange={handleChange}
-                  onFocus={() => setShowPhoneDropdown(true)}
-                  onBlur={() => setTimeout(() => setShowPhoneDropdown(false), 200)}
-                  onKeyDown={(e) => handleKeyDownForm(e, 'customerPhone2')}
-                  autoComplete="off"
-                />
-                {isPhoneInvalid && (
-                  <span className={styles.errorMessage}>يجب أن يتكون رقم الهاتف من 10 إلى 15 رقماً</span>
+                <div className={styles.searchableSelectContainer}>
+                  <div className={styles.inputWrapper}>
+                    <input 
+                      id="customerPhone"
+                      type="text" 
+                      name="customerPhone"
+                      className={getInputClass('customerPhone')} 
+                      value={formData.customerPhone}
+                      onChange={handleChange}
+                      onFocus={() => setShowPhoneDropdown(true)}
+                      onBlur={() => setTimeout(() => setShowPhoneDropdown(false), 200)}
+                      onKeyDown={(e) => handleKeyDownForm(e, 'governorate')}
+                      placeholder="07xxxxxxxxx"
+                      autoComplete="off"
+                      style={{ fontSize: '1.05rem', fontWeight: 'bold', direction: 'ltr', textAlign: 'right' }}
+                    />
+                    {isPhoneInvalid && (
+                      <span className={styles.errorMessage}>يجب أن يتكون رقم الهاتف من 10 إلى 15 رقماً</span>
+                    )}
+                  </div>
+                  {showPhoneDropdown && formData.customerPhone.trim().length >= 10 && filteredCustomersByPhone.length > 0 && (
+                    <ul className={styles.dropdownList}>
+                      {filteredCustomersByPhone.map((customer) => (
+                        <li 
+                          key={customer.id} 
+                          className={styles.dropdownItem}
+                          onPointerDown={(e) => { e.preventDefault(); handleSelectCustomer(customer); }}
+                        >
+                          <div className={styles.customerRow}>
+                            <div className={styles.customerMain}>
+                              <span className={styles.custName}>{customer.name}</span>
+                              <span className={styles.custPhone}>{customer.phone}</span>
+                            </div>
+                            <div className={styles.customerBadges}>
+                              {customer.source === 'customer' ? (
+                                <span className={`${styles.sourceBadge} ${styles.badgeRecord}`}>سجل</span>
+                              ) : (
+                                <span className={`${styles.sourceBadge} ${styles.badgeOrder}`}>أرشيف</span>
+                              )}
+                              {customer.tag && <span className={styles.custTag}>({customer.tag})</span>}
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {/* Inline Customer Return / History Warning */}
+                {customerHistory && customerHistory.returns > 0 && (
+                  <div className={styles.inlineReturnAlert}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span>⚠️</span>
+                      <span><strong>تحذير راجع:</strong> لديه {customerHistory.returns} راجع من أصل {customerHistory.count} طلبات (استلام {customerHistory.count > 0 ? Math.round((customerHistory.deliveredCount / customerHistory.count) * 100) : 0}%)</span>
+                    </div>
+                    {customerHistory.lastProfile && (
+                      <button type="button" className={styles.autoFillInlineBtn} onClick={applyHistoricalData}>
+                        تعبئة بياناته السابقة ✨
+                      </button>
+                    )}
+                  </div>
+                )}
+                {customerHistory && customerHistory.returns === 0 && customerHistory.deliveredCount > 0 && (
+                  <div style={{ background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '6px', padding: '0.4rem 0.75rem', fontSize: '0.8rem', color: '#34d399', marginTop: '0.35rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>🌟 زبون موثوق: {customerHistory.deliveredCount} طلبات ناجحة بدون راجع</span>
+                    {customerHistory.lastProfile && (
+                      <button type="button" className={styles.autoFillInlineBtn} style={{ background: '#10b981' }} onClick={applyHistoricalData}>
+                        تعبئة سابقة
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
-              {showPhoneDropdown && formData.customerPhone.trim().length >= 10 && filteredCustomersByPhone.length > 0 && (
-                <ul className={styles.dropdownList}>
-                  {filteredCustomersByPhone.length > 0 ? (
-                    filteredCustomersByPhone.map((customer: any) => (
-                    <li 
-                      key={customer.id} 
-                      className={styles.dropdownItem}
-                      onPointerDown={(e) => { e.preventDefault(); handleSelectCustomer(customer); }}
+
+              {/* 2-Column: Governorate & Region */}
+              <div className={styles.formGridTwo}>
+                <div className={styles.compactField}>
+                  <label className={styles.compactFieldLabel}>📍 المحافظة *</label>
+                  <div className={styles.searchableSelectContainer}>
+                    <input 
+                      id="governorate"
+                      type="text" 
+                      name="governorate"
+                      className={getInputClass('governorate')} 
+                      value={formData.governorate}
+                      onChange={(e) => {
+                        handleChange(e);
+                        setShowGovDropdown(true);
+                      }}
+                      onFocus={() => setShowGovDropdown(true)}
+                      onBlur={() => setTimeout(() => setShowGovDropdown(false), 200)}
+                      onKeyDown={(e) => handleKeyDownForm(e, 'region')}
+                      placeholder="اختر المحافظة..."
+                      autoComplete="off"
+                    />
+                    <span className={styles.selectArrow}>▼</span>
+                    {showGovDropdown && (
+                      <ul className={styles.dropdownList}>
+                        {governoratesList
+                          .filter(gov => gov.includes(formData.governorate))
+                          .map((gov, index) => (
+                            <li 
+                              key={index} 
+                              className={styles.dropdownItem}
+                              onPointerDown={(e) => {
+                                e.preventDefault();
+                                setFormData(prev => ({ ...prev, governorate: gov }));
+                                setShowGovDropdown(false);
+                              }}
+                            >
+                              {gov}
+                            </li>
+                          ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+
+                <div className={styles.compactField}>
+                  <label className={styles.compactFieldLabel}>🗺️ المنطقة / العنوان التفصيلي *</label>
+                  <input 
+                    id="region"
+                    type="text" 
+                    name="region"
+                    className={getInputClass('region')} 
+                    value={formData.region}
+                    onChange={handleChange}
+                    onKeyDown={(e) => handleKeyDownForm(e, 'manualTotalInput')}
+                    placeholder="الحي، أقرب نقطة دالة، الشارع..."
+                  />
+                </div>
+              </div>
+
+              {/* 2-Column: Total Amount & Notes */}
+              <div className={styles.formGridTwo}>
+                <div className={styles.compactField}>
+                  <label className={styles.compactFieldLabel}>💰 المبلغ الكلي (دينار) *</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--surface-hover)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)', padding: '0 0.5rem' }}>
+                    <input 
+                      id="manualTotalInput"
+                      type="text" 
+                      inputMode="numeric"
+                      dir="ltr"
+                      className={styles.input} 
+                      style={{ border: 'none', background: 'transparent', flex: 1, color: '#10b981', fontWeight: 'bold', fontSize: '1.15rem', textAlign: 'right', fontFamily: 'system-ui, sans-serif' }}
+                      value={manualTotal !== '' ? new Intl.NumberFormat('en-US').format(Number(manualTotal)) : new Intl.NumberFormat('en-US').format(calculatedTotal)}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString());
+                        const numericVal = val.replace(/[^0-9]/g, '');
+                        setManualTotal(numericVal);
+                      }}
+                      placeholder="25,000"
+                    />
+                    <span style={{ color: '#10b981', fontWeight: 'bold', padding: '0 0.5rem' }}>د.ع</span>
+                  </div>
+                </div>
+
+                <div className={styles.compactField}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                    <label className={styles.compactFieldLabel}>📝 ملاحظات الطلب</label>
+                    <button 
+                      type="button" 
+                      className={styles.replaceBtn}
+                      onClick={handleAddReplaceNote}
+                      style={{ padding: '2px 8px', fontSize: '0.75rem' }}
                     >
-                      <div className={styles.customerRow}>
-                        <div className={styles.customerMain}>
-                          <span className={styles.custName}>{customer.name}</span>
-                          <span className={styles.custPhone}>{customer.phone}</span>
-                        </div>
-                        <div className={styles.customerBadges}>
-                          {customer.source === 'customer' ? (
-                            <span className={`${styles.sourceBadge} ${styles.badgeRecord}`}>سجل</span>
-                          ) : (
-                            <span className={`${styles.sourceBadge} ${styles.badgeOrder}`}>أرشيف</span>
-                          )}
-                          {customer.tag && <span className={styles.custTag}>({customer.tag})</span>}
-                        </div>
-                      </div>
-                    </li>
-                    ))
-                  ) : (
-                    <li className={styles.dropdownItem} style={{ color: 'var(--text-muted)' }}>لا توجد نتائج مطابقة في سجل العملاء</li>
-                  )}
-                </ul>
-              )}
-            </div>
-          </div>
+                      🔄 استبدال
+                    </button>
+                  </div>
+                  <input 
+                    id="notes"
+                    type="text"
+                    name="notes"
+                    className={styles.compactFieldInput} 
+                    value={formData.notes}
+                    onChange={handleChange}
+                    placeholder="ملاحظات التسليم، هدايا، تنبيه التوصيل..."
+                  />
+                </div>
+              </div>
 
-          <div className={styles.formGroup}>
-            <label className={styles.label}>رقم هاتف ثاني للزبون (اختياري)</label>
-            <input 
-              id="customerPhone2"
-              type="text" 
-              name="customerPhone2"
-              className={styles.input} 
-              value={formData.customerPhone2}
-              onChange={handleChange}
-              onKeyDown={(e) => handleKeyDownForm(e, 'governorate')}
-              placeholder="أدخل الهاتف الثاني إذا توفر..."
-              autoComplete="off"
-            />
-          </div>
-
-          <div className={styles.formGroup}>
-            <label className={styles.label}>المحافظة</label>
-            <div className={styles.searchableSelectContainer}>
-              <input 
-                id="governorate"
-                type="text" 
-                name="governorate"
-                className={getInputClass('governorate')} 
-                value={formData.governorate}
-                onChange={(e) => {
-                  handleChange(e);
-                  setShowGovDropdown(true);
-                }}
-                onFocus={() => setShowGovDropdown(true)}
-                onBlur={() => setTimeout(() => setShowGovDropdown(false), 200)}
-                onKeyDown={(e) => handleKeyDownForm(e, 'region')}
-                placeholder="اختر المحافظة أو اكتب للبحث"
-                autoComplete="off"
-              />
-              <span className={styles.selectArrow}>▼</span>
-              
-              {showGovDropdown && (
-                <ul className={styles.dropdownList}>
-                  {governoratesList
-                    .filter(gov => gov.includes(formData.governorate))
-                    .map((gov, index) => (
-                      <li 
-                        key={index} 
-                        className={styles.dropdownItem}
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          setFormData(prev => ({ ...prev, governorate: gov }));
-                          setShowGovDropdown(false);
-                        }}
-                      >
-                        {gov}
-                      </li>
-                    ))}
-                  {governoratesList.filter(gov => gov.includes(formData.governorate)).length === 0 && (
-                    <li className={styles.dropdownItem} style={{ color: 'var(--text-muted)' }}>لا توجد نتائج مطابقة</li>
-                  )}
-                </ul>
-              )}
-            </div>
-          </div>
-
-          <div className={styles.formGroup}>
-            <label className={styles.label}>المنطقة</label>
-            <input 
-              id="region"
-              type="text" 
-              name="region"
-              className={getInputClass('region')} 
-              value={formData.region}
-              onChange={handleChange}
-              onKeyDown={(e) => handleKeyDownForm(e, 'notes')}
-            />
-          </div>
-
-          {/* Editable Total Amount */}
-          <div className={styles.formGroup}>
-            <label className={styles.label}>المبلغ الكلي (دينار)</label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--surface-hover)', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}>
-              <input 
-                type="text" 
-                inputMode="numeric"
-                dir="ltr"
-                className={styles.input} 
-                style={{ border: 'none', background: 'transparent', flex: 1, color: '#10b981', fontWeight: 'bold', fontSize: '1.1rem', textAlign: 'right', fontFamily: 'system-ui, sans-serif' }}
-                value={manualTotal !== '' ? new Intl.NumberFormat('en-US').format(Number(manualTotal)) : new Intl.NumberFormat('en-US').format(calculatedTotal)}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString());
-                  const numericVal = val.replace(/[^0-9]/g, '');
-                  setManualTotal(numericVal);
-                }}
-                placeholder="تلقائي..."
-              />
-              <span style={{ color: '#10b981', fontWeight: 'bold', padding: '0 1rem' }}>د.ع</span>
-            </div>
-          </div>
-
-          <div className={styles.formGroup}>
-            <label className={styles.label}>طريقة الدفع</label>
-            <select 
-              name="paymentMethod"
-              className={styles.input}
-              value={formData.paymentMethod}
-              onChange={handleChange}
-            >
-              <option value="كاش عند التوصيل">كاش عند التوصيل</option>
-              <option value="حوالة زين كاش">حوالة زين كاش</option>
-              <option value="حوالة بنكية">حوالة بنكية</option>
-            </select>
-          </div>
-
-          <div className={styles.formGroup}>
-            <div className={styles.labelWithAction}>
-              <label className={styles.label}>ملاحظات الطلب</label>
+              {/* Collapsible Advanced Section */}
               <button 
                 type="button" 
-                className={styles.replaceBtn}
-                onClick={handleAddReplaceNote}
+                className={styles.advancedAccordionBtn}
+                onClick={() => setIsAdvancedOpen(!isAdvancedOpen)}
               >
-                🔄 استبدال
+                <span>⚙️ خيارات إضافية (تاريخ سابق، هاتف 2، طريقة دفع، تبديل موظفين)</span>
+                <span>{isAdvancedOpen ? '▲ إخفاء' : '▼ إظهار'}</span>
               </button>
-            </div>
-            <textarea 
-              id="notes"
-              name="notes"
-              className={styles.textarea} 
-              value={formData.notes}
-              onChange={handleChange}
-              rows={3}
-            />
-          </div>
 
-          <div className={styles.submitBtnContainer}>
-            <button type="submit" className={styles.submitBtn}>
-              حفظ الطلب
-            </button>
-            <Link href="/orders/list" className={styles.secondaryBtn}>
-              جميع الطلبات
-            </Link>
-          </div>
+              {isAdvancedOpen && (
+                <div className={styles.advancedDrawer}>
+                  <div className={styles.formGridTwo}>
+                    <div className={styles.compactField}>
+                      <label className={styles.compactFieldLabel}>📱 هاتف ثانٍ للزبون (اختياري)</label>
+                      <input 
+                        id="customerPhone2"
+                        type="text" 
+                        name="customerPhone2"
+                        className={styles.compactFieldInput} 
+                        value={formData.customerPhone2}
+                        onChange={handleChange}
+                        placeholder="أدخل الهاتف الثاني إن توفر..."
+                        dir="ltr"
+                        style={{ textAlign: 'right' }}
+                      />
+                    </div>
 
-          </form>
-        </div>
+                    <div className={styles.compactField}>
+                      <label className={styles.compactFieldLabel}>💳 طريقة الدفع</label>
+                      <select 
+                        name="paymentMethod"
+                        className={styles.compactFieldInput}
+                        value={formData.paymentMethod}
+                        onChange={handleChange}
+                      >
+                        <option value="كاش عند التوصيل">كاش عند التوصيل</option>
+                        <option value="حوالة زين كاش">حوالة زين كاش</option>
+                        <option value="حوالة بنكية">حوالة بنكية</option>
+                      </select>
+                    </div>
+                  </div>
 
-        {/* Customer Info Card (Left of the form) */}
-        {customerHistory && (
-          <div className={styles.customerInfoCard}>
-            <div className={styles.cardHeader}>
-              <span className={styles.cardIcon}>👤</span>
-              <h3>معلومات الزبون</h3>
-            </div>
-            
-            <div className={styles.statsGrid}>
-              <div className={styles.statItem}>
-                <span className={styles.statIcon} style={{ background: 'rgba(59, 130, 246, 0.1)' }}>📦</span>
-                <div className={styles.statInfo}>
-                  <span className={styles.statLabel}>إجمالي الطلبات</span>
-                  <span className={styles.statValue}>{customerHistory.count}</span>
+                  <div className={styles.formGridTwo}>
+                    <div className={styles.compactField}>
+                      <label className={styles.compactFieldLabel} style={{ color: '#c4b5fd' }}>👤 مُدخل الطلب (عنده النظام) *</label>
+                      <select 
+                        className={styles.compactFieldInput}
+                        value={selectedEmployeeId}
+                        onChange={(e) => {
+                          setSelectedEmployeeId(e.target.value);
+                          localStorage.setItem('selectedEmployeeId', e.target.value);
+                        }}
+                        required
+                      >
+                        <option value="">-- اختر موظف الإدخال --</option>
+                        {employees.map(emp => (
+                          <option key={emp.id} value={emp.id}>{emp.name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className={styles.compactField}>
+                      <label className={styles.compactFieldLabel} style={{ color: '#60a5fa' }}>📌 موظف الحجز (منزل الطلب) *</label>
+                      <select 
+                        className={styles.compactFieldInput}
+                        value={selectedBookingEmployeeId}
+                        onChange={(e) => {
+                          setSelectedBookingEmployeeId(e.target.value);
+                          localStorage.setItem('selectedBookingEmployeeId', e.target.value);
+                        }}
+                        required
+                      >
+                        <option value="">-- اختر موظف الحجز --</option>
+                        {employees.map(emp => (
+                          <option key={emp.id} value={emp.id}>{emp.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className={styles.compactField}>
+                    <label className={styles.compactFieldLabel}>📅 تاريخ تسجيل الطلب (لأثر رجعي سابق):</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input 
+                        type="date"
+                        className={styles.compactFieldInput}
+                        value={customDate}
+                        onChange={(e) => setCustomDate(e.target.value)}
+                        style={{ width: 'auto' }}
+                      />
+                      {customDate !== new Date().toISOString().split('T')[0] && (
+                        <button 
+                          type="button"
+                          onClick={() => setCustomDate(new Date().toISOString().split('T')[0])}
+                          style={{ padding: '0.4rem 0.8rem', background: '#10b981', color: '#000', fontWeight: 'bold', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem' }}
+                        >
+                          تاريخ اليوم 🟢
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className={styles.statItem}>
-                <span className={styles.statIcon} style={{ background: 'rgba(16, 185, 129, 0.1)' }}>✅</span>
-                <div className={styles.statInfo}>
-                  <span className={styles.statLabel}>ناجحة</span>
-                  <span className={`${styles.statValue} ${styles.successText}`}>{customerHistory.deliveredCount}</span>
-                </div>
-              </div>
-              
-              <div className={styles.statItem}>
-                <span className={styles.statIcon} style={{ background: 'rgba(239, 68, 68, 0.1)' }}>❌</span>
-                <div className={styles.statInfo}>
-                  <span className={styles.statLabel}>راجعة</span>
-                  <span className={`${styles.statValue} ${styles.failText}`}>{customerHistory.returns}</span>
-                </div>
-              </div>
-
-              <div className={styles.statItem}>
-                <span className={styles.statIcon} style={{ background: 'rgba(251, 191, 36, 0.1)' }}>📈</span>
-                <div className={styles.statInfo}>
-                  <span className={styles.statLabel}>نسبة الاستلام</span>
-                  <span className={styles.statValue} style={{ color: '#fbbf24' }}>
-                    {customerHistory.count > 0 
-                      ? Math.round((customerHistory.deliveredCount / customerHistory.count) * 100) 
-                      : 0}%
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className={styles.totalSpentSection}>
-               <span className={styles.statLabel}>إجمالي الإنفاق (المستلم)</span>
-               <span className={styles.totalSpentValue}>{new Intl.NumberFormat('en-US').format(customerHistory.totalSpent)} د.ع</span>
-            </div>
-
-            {customerHistory.returns > 0 && (
-              <div className={styles.returnWarning}>
-                <span className={styles.warningIcon}>⚠️</span>
-                <span>تحذير: لديه {customerHistory.returns} طلبات مرتجعة سابقاً!</span>
-              </div>
-            )}
-
-            {customerHistory.lastProfile && (
-              <div className={styles.autoFillPrompt}>
-                <p>هل تود تعبئة البيانات تلقائياً؟</p>
+              {/* Action Buttons in Form */}
+              <div className={styles.submitBtnContainer} style={{ marginTop: '1rem' }}>
+                <button 
+                  id="orderSubmitBtn"
+                  type="submit" 
+                  className={styles.submitBtn} 
+                  style={{ background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', boxShadow: '0 4px 15px rgba(16, 185, 129, 0.35)', display: 'flex', alignItems: 'center', gap: '8px' }}
+                >
+                  <span>💾 حفظ الطلب</span>
+                </button>
                 <button 
                   type="button" 
-                  className={styles.autoFillBtn}
-                  onClick={applyHistoricalData}
+                  onClick={() => {
+                    setFormData({
+                      customerName: '',
+                      customerPhone: '',
+                      customerPhone2: '',
+                      governorate: '',
+                      region: '',
+                      notes: '',
+                      paymentMethod: 'كاش عند التوصيل',
+                      fbLoginId: ''
+                    });
+                    setCart([]);
+                    setManualTotal('');
+                  }}
+                  className={styles.secondaryBtn}
                 >
-                  نعم، تعبئة الآن ✨
+                  🔄 تفريغ الحقول
                 </button>
+              </div>
+
+            </form>
+          </div>
+        </div>
+
+        {/* LEFT COLUMN: CART (POS UI) */}
+        <div className={styles.cartSection}>
+          <div className={styles.cartHeaderContainer}>
+            <div className={styles.cartTitleBg}>سلة الزبون</div>
+          </div>
+
+          <div className={styles.productSearchContainer}>
+            <input 
+              type="text" 
+              ref={searchInputRef}
+              className={styles.productSearchInput}
+              placeholder="ابحث عن صنف أو امسح الباركود..."
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setShowProductDropdown(true);
+              }}
+              onFocus={() => setShowProductDropdown(true)}
+              onKeyDown={handleSearchKeyDown}
+              onBlur={() => setTimeout(() => setShowProductDropdown(false), 200)}
+            />
+            <span className={styles.searchIcon}>🔍</span>
+
+            {showProductDropdown && searchQuery && (
+              <ul className={styles.dropdownList} style={{ top: 'calc(100% - 1.5rem)', left: '1.5rem', right: '1.5rem' }}>
+                {filteredProducts.map(p => (
+                  <li key={p.id} className={styles.dropdownItem} onPointerDown={(e) => { e.preventDefault(); addToCart(p); }}>
+                    <strong>{p.name}</strong> {p.barcode && <small style={{color: 'var(--text-muted)'}}>({p.barcode})</small>}
+                  </li>
+                ))}
+                {filteredProducts.length === 0 && (
+                  <li className={styles.dropdownItem} style={{ color: 'var(--text-muted)' }}>لا توجد منتجات مطابقة</li>
+                )}
+              </ul>
+            )}
+          </div>
+
+          <div className={styles.cartItemsContainer}>
+            {cart.length > 0 ? (
+              <table className={styles.cartTable}>
+                <thead>
+                  <tr>
+                    <th>الصنف</th>
+                    <th>الكمية</th>
+                    <th>السعر المفرد</th>
+                    <th>الإجمالي</th>
+                    <th>حذف</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cart.map(item => (
+                    <tr key={item.id}>
+                      <td style={{ fontWeight: 'bold' }}>{item.product.name}</td>
+                      <td>
+                        <div className={styles.qtyControl}>
+                          <button type="button" className={styles.qtyBtn} onClick={() => updateQuantity(item.id, item.quantity + 1)}>+</button>
+                          <input 
+                            type="number" 
+                            className={styles.qtyInput} 
+                            value={item.quantity} 
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value) || 1;
+                              updateQuantity(item.id, val);
+                            }}
+                          />
+                          <button type="button" className={styles.qtyBtn} onClick={() => updateQuantity(item.id, item.quantity - 1)}>-</button>
+                        </div>
+                      </td>
+                      <td>
+                        <input 
+                          type="text" 
+                          className={styles.priceInput} 
+                          value={new Intl.NumberFormat('en-US').format(item.unitPrice)} 
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value.replace(/,/g, '')) || 0;
+                            updateUnitPrice(item.id, val);
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <input 
+                          type="text" 
+                          className={styles.priceInput} 
+                          value={`${new Intl.NumberFormat('en-US').format(item.quantity * item.unitPrice)} د.ع`} 
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value.replace(/,/g, '').replace(' د.ع', '')) || 0;
+                            updateItemTotal(item.id, val);
+                          }}
+                          style={{ color: '#10B981', fontWeight: 'bold' }}
+                        />
+                      </td>
+                      <td>
+                        <button type="button" className={styles.deleteBtn} onClick={() => removeFromCart(item.id)}>🗑️</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className={styles.emptyCart}>
+                <div className={styles.emptyCartIcon}>🛒</div>
+                <p>السلة فارغة. ابحث عن أصناف لإضافتها.</p>
               </div>
             )}
           </div>
-        )}
-      </div>
 
-      {/* LEFT COLUMN: CART (POS UI) */}
-      <div className={styles.cartSection}>
-        <div className={styles.cartHeaderContainer}>
-          <div className={styles.cartTitleBg}>سلة الزبون</div>
-        </div>
-
-        <div className={styles.productSearchContainer}>
-          <input 
-            type="text" 
-            ref={searchInputRef}
-            className={styles.productSearchInput}
-            placeholder="ابحث عن صنف أو امسح الباركود..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setShowProductDropdown(true);
-            }}
-            onFocus={() => setShowProductDropdown(true)}
-            onKeyDown={handleSearchKeyDown}
-            onBlur={() => setTimeout(() => setShowProductDropdown(false), 200)}
-          />
-          <span className={styles.searchIcon}>🔍</span>
-
-          {showProductDropdown && searchQuery && (
-            <ul className={styles.dropdownList} style={{ top: 'calc(100% - 1.5rem)', left: '1.5rem', right: '1.5rem' }}>
-              {filteredProducts.map(p => (
-                <li key={p.id} className={styles.dropdownItem} onPointerDown={(e) => { e.preventDefault(); addToCart(p); }}>
-                  <strong>{p.name}</strong> {p.barcode && <small style={{color: 'var(--text-muted)'}}>({p.barcode})</small>}
-                </li>
-              ))}
-              {filteredProducts.length === 0 && (
-                <li className={styles.dropdownItem} style={{ color: 'var(--text-muted)' }}>لا توجد منتجات مطابقة</li>
-              )}
-            </ul>
-          )}
-        </div>
-
-        <div className={styles.cartItemsContainer}>
-          {cart.length > 0 ? (
-            <table className={styles.cartTable}>
-              <thead>
-                <tr>
-                  <th>الصنف</th>
-                  <th>الكمية</th>
-                  <th>السعر المفرد</th>
-                  <th>الإجمالي</th>
-                  <th>حذف</th>
-                </tr>
-              </thead>
-              <tbody>
-                {cart.map(item => (
-                  <tr key={item.id}>
-                    <td style={{ fontWeight: 'bold' }}>{item.product.name}</td>
-                    <td>
-                      <div className={styles.qtyControl}>
-                        <button type="button" className={styles.qtyBtn} onClick={() => updateQuantity(item.id, item.quantity + 1)}>+</button>
-                        <input 
-                          type="number" 
-                          className={styles.qtyInput} 
-                          value={item.quantity} 
-                          onChange={(e) => {
-                            const val = parseInt(e.target.value) || 1;
-                            updateQuantity(item.id, val);
-                          }}
-                        />
-                        <button type="button" className={styles.qtyBtn} onClick={() => updateQuantity(item.id, item.quantity - 1)}>-</button>
-                      </div>
-                    </td>
-                    <td>
-                      <input 
-                        type="text" 
-                        className={styles.priceInput} 
-                        value={new Intl.NumberFormat('en-US').format(item.unitPrice)} 
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value.replace(/,/g, '')) || 0;
-                          updateUnitPrice(item.id, val);
-                        }}
-                      />
-                    </td>
-                    <td>
-                      <input 
-                        type="text" 
-                        className={styles.priceInput} 
-                        value={`${new Intl.NumberFormat('en-US').format(item.quantity * item.unitPrice)} د.ع`} 
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value.replace(/,/g, '').replace(' د.ع', '')) || 0;
-                          updateItemTotal(item.id, val);
-                        }}
-                        style={{ color: '#10B981', fontWeight: 'bold' }}
-                      />
-                    </td>
-                    <td>
-                      <button type="button" className={styles.deleteBtn} onClick={() => removeFromCart(item.id)}>🗑️</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <div className={styles.emptyCart}>
-              <div className={styles.emptyCartIcon}>🛒</div>
-              <p>السلة فارغة. ابحث عن أصناف لإضافتها.</p>
+          {/* Cart Bottom Bar with Summary & Fast Submit */}
+          <div className={styles.cartBottomBar}>
+            <div className={styles.cartTotalDisplay}>
+              <span className={styles.cartTotalLabel}>المبلغ الكلي المحسوب:</span>
+              <span className={styles.cartTotalValue}>
+                {manualTotal !== '' 
+                  ? `${new Intl.NumberFormat('en-US').format(Number(manualTotal))} د.ع` 
+                  : `${new Intl.NumberFormat('en-US').format(calculatedTotal)} د.ع`}
+              </span>
             </div>
-          )}
+            <button 
+              type="button" 
+              onClick={() => {
+                const submitBtn = document.getElementById('orderSubmitBtn');
+                if (submitBtn) submitBtn.click();
+              }}
+              className={styles.fastSubmitBtn}
+            >
+              <span>💾 حفظ الطلب</span>
+              <span style={{ fontSize: '0.8rem', opacity: 0.85, fontWeight: 'normal' }}>(Ctrl + Enter)</span>
+            </button>
+          </div>
         </div>
-      </div>
       </div>
 
       {notificationModal.show && (
