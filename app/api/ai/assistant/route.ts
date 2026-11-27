@@ -1,12 +1,88 @@
 import { NextResponse } from 'next/server';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { adminDb } from '../../../../lib/firebaseAdmin';
+import { Timestamp } from 'firebase-admin/firestore';
 
 // Default tenant with active production data
 const FALLBACK_UID = 'guAXkcygceeBkpwtFdf1n8O3dRX2';
 
 function getDb() {
   return adminDb;
+}
+
+// Helper: Parse exact date range from natural Arabic message or timeframe
+function parseDateRange(msg: string, timeframe?: string) {
+  // 1. Check for specific date in DD/MM/YYYY or DD-MM-YYYY
+  const dmyMatch = msg.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmyMatch) {
+    const day = dmyMatch[1].padStart(2, '0');
+    const month = dmyMatch[2].padStart(2, '0');
+    const year = dmyMatch[3];
+    return {
+      startDate: new Date(`${year}-${month}-${day}T00:00:00.000Z`),
+      endDate: new Date(`${year}-${month}-${day}T23:59:59.999Z`),
+      label: `يوم ${day}/${month}/${year}`
+    };
+  }
+
+  // 2. Check for YYYY-MM-DD
+  const ymdMatch = msg.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  if (ymdMatch) {
+    const year = ymdMatch[1];
+    const month = ymdMatch[2].padStart(2, '0');
+    const day = ymdMatch[3].padStart(2, '0');
+    return {
+      startDate: new Date(`${year}-${month}-${day}T00:00:00.000Z`),
+      endDate: new Date(`${year}-${month}-${day}T23:59:59.999Z`),
+      label: `يوم ${day}/${month}/${year}`
+    };
+  }
+
+  const now = new Date();
+  if (msg.includes('البارحة') || msg.includes('امس') || msg.includes('أمس') || timeframe === 'yesterday') {
+    const yest = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const yestStr = yest.toISOString().split('T')[0];
+    return {
+      startDate: new Date(`${yestStr}T00:00:00.000Z`),
+      endDate: new Date(`${yestStr}T23:59:59.999Z`),
+      label: 'البارحة (أمس)'
+    };
+  }
+
+  if (msg.includes('هذا الاسبوع') || msg.includes('هذا الأسبوع') || timeframe === 'this_week') {
+    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    return {
+      startDate: weekAgo,
+      endDate: now,
+      label: 'هذا الأسبوع (آخر 7 أيام)'
+    };
+  }
+
+  if (msg.includes('هذا الشهر') || timeframe === 'this_month') {
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    return {
+      startDate: new Date(`${year}-${month}-01T00:00:00.000Z`),
+      endDate: now,
+      label: `هذا الشهر (${month}/${year})`
+    };
+  }
+
+  if (msg.includes('كل الاوقات') || msg.includes('كل الطلبات') || timeframe === 'all') {
+    return {
+      startDate: null,
+      endDate: null,
+      label: 'كل الأوقات'
+    };
+  }
+
+  // If asking about general "اليوم" or default
+  const todayStr = now.toISOString().split('T')[0];
+  return {
+    startDate: new Date(`${todayStr}T00:00:00.000Z`),
+    endDate: new Date(`${todayStr}T23:59:59.999Z`),
+    label: 'اليوم'
+  };
 }
 
 // 1. Search Orders
@@ -30,7 +106,7 @@ async function searchOrders(targetUid: string, query: string) {
   }
 
   // Scan recent orders in memory
-  const recentSnap = await ordersRef.orderBy('date', 'desc').limit(200).get();
+  const recentSnap = await ordersRef.orderBy('date', 'desc').limit(300).get();
   const matches: any[] = [];
 
   for (const doc of recentSnap.docs) {
@@ -51,30 +127,49 @@ async function searchOrders(targetUid: string, query: string) {
   return matches;
 }
 
-// 2. Sales Statistics
-async function getSalesStats(targetUid: string, timeframe: string = 'today') {
+// 2. Accurate Sales Statistics with Exact Date Filtering
+async function getSalesStats(targetUid: string, userMessage: string, timeframe?: string) {
   const db = getDb();
   if (!db) return null;
 
+  const dateRange = parseDateRange(userMessage, timeframe);
   const ordersRef = db.collection('users').doc(targetUid).collection('orders');
-  const snap = await ordersRef.limit(500).get();
+
+  let snap: FirebaseFirestore.QuerySnapshot;
+
+  if (dateRange.startDate && dateRange.endDate) {
+    snap = await ordersRef
+      .where('date', '>=', Timestamp.fromDate(dateRange.startDate))
+      .where('date', '<=', Timestamp.fromDate(dateRange.endDate))
+      .get();
+  } else {
+    snap = await ordersRef.orderBy('date', 'desc').limit(500).get();
+  }
 
   let totalOrders = 0;
   let totalRevenue = 0;
   let delivered = 0;
+  let shipped = 0;
+  let backordered = 0;
   let returned = 0;
   let pending = 0;
+  const statusDetails: Record<string, number> = {};
   const govCounts: Record<string, number> = {};
   const empCounts: Record<string, number> = {};
 
   snap.forEach(doc => {
     const d = doc.data();
     totalOrders++;
-    const status = (d.status || '').toLowerCase();
+    const status = (d.status || 'unknown').toLowerCase();
+    statusDetails[status] = (statusDetails[status] || 0) + 1;
+    totalRevenue += (Number(d.totalAmount) || 0);
 
     if (status === 'delivered') {
       delivered++;
-      totalRevenue += (Number(d.totalAmount) || 0);
+    } else if (status === 'shipped') {
+      shipped++;
+    } else if (status === 'backordered') {
+      backordered++;
     } else if (status === 'returned' || status === 'cancelled') {
       returned++;
     } else {
@@ -89,13 +184,15 @@ async function getSalesStats(targetUid: string, timeframe: string = 'today') {
   });
 
   return {
-    timeframe,
-    sampleSize: totalOrders,
+    timeframeLabel: dateRange.label,
+    totalOrders,
+    totalRevenue,
     delivered,
+    shipped,
+    backordered,
     returned,
     pending,
-    totalRevenue,
-    deliveryRate: (delivered + returned > 0) ? Math.round((delivered / (delivered + returned)) * 100) : 100,
+    statusDetails,
     topGovernorates: Object.entries(govCounts).sort((a,b) => b[1] - a[1]).slice(0, 5),
     topBookingEmployees: Object.entries(empCounts).sort((a,b) => b[1] - a[1]).slice(0, 5)
   };
@@ -166,7 +263,7 @@ async function checkCustomerRisk(targetUid: string, phone: string) {
 
 export async function POST(req: Request) {
   try {
-    const { message, userId, conversationHistory } = await req.json();
+    const { message, userId } = await req.json();
 
     if (!message || typeof message !== 'string' || !message.trim()) {
       return NextResponse.json({ ok: false, error: 'الرجاء كتابة سؤالك' }, { status: 400 });
@@ -185,7 +282,7 @@ export async function POST(req: Request) {
 أنت مصنف نوايا لنظام تجارة الكترونية ومخازن عراقي.
 حلل سؤال المستخدم بدقة وحدد الإجراء المناسب:
 1. SEARCH_ORDER: عندما يسأل المستخدم عن طلب معين، زبون، رقم هاتف، شحنة، اسم مشتري (مثال: وين طلب كرار؟ ابحث عن 07801234567، شصار بطلب 62178).
-2. SALES_STATS: عندما يسأل عن المبيعات، الأرباح، نسبة الاستلام، نسبة الراجع، كم طلب واصل، ملخص اليوم أو الأسبوع أو الشهر.
+2. SALES_STATS: عندما يسأل عن المبيعات، الطلبات، الأرباح، نسبة الاستلام، نسبة الراجع، كم طلب بيوم معين (مثال: شكد عدنه طلبات يوم 27/11/2026، كم طلب اليوم، كم مبيعات البارحة).
 3. LOW_STOCK: عندما يسأل عن المخزن، المواد الناقصة، بضاعة قربت تخلص.
 4. CUSTOMER_CHECK: عندما يسأل هل الزبون ثقة، تاريخ رقم هاتف معين مع الراجع.
 5. GENERAL_CHAT: تحية، شكر، سؤال عام.
@@ -211,7 +308,7 @@ export async function POST(req: Request) {
     if (intent.action === 'SEARCH_ORDER') {
       serverContext = await searchOrders(targetUid, intent.query || message);
     } else if (intent.action === 'SALES_STATS') {
-      serverContext = await getSalesStats(targetUid, intent.timeframe || 'today');
+      serverContext = await getSalesStats(targetUid, message, intent.timeframe);
     } else if (intent.action === 'LOW_STOCK') {
       serverContext = await getLowStockProducts(targetUid, 5);
     } else if (intent.action === 'CUSTOMER_CHECK') {
@@ -222,17 +319,18 @@ export async function POST(req: Request) {
     // 3. Generate natural Iraqi Arabic response using the live data
     const answerPrompt = `
 أنت "المساعد الذكي لنظام مبيعات منسى (Mansa AI Copilot)".
-تتحدث باللغة العربية مع نكهة لهجة عراقية مهذبة ومحترمة وعملية جداً (استخدم كلمات مثل: تدلل يا غالي، عاشت إيدك، التفاصيل كالتالي...).
+تتحدث باللغة العربية مع نكهة لهجة عراقية مهذبة ومحترمة وعملية جداً (استخدم كلمات مثل: تدلل يا غالي، عاشت إيدك، تفاصيل الطلبات...).
 استخدم التنسيق الجميل: Markdown، قوائم نقطية، إيموجيات معبرة، أرقام واضحة ومفصولة بفواصل.
 
 سؤال المستخدم: "${message}"
 الإجراء المكتشف: ${intent.action}
-البيانات الحقيقية المأخوذة مباشرة من سيرفر النظام:
+البيانات الحقيقية الدقيقة من قاعدة بيانات السيرفر:
 ${serverContext ? JSON.stringify(serverContext, null, 2) : 'لا توجد بيانات مسترجعة من السيرفر'}
 
-إذا كان السؤال بحثاً عن طلب ولم تجد نتائج، أبلغه بلطف واطلب منه التأكد من رقم الهاتف أو الاسم.
-إذا كان السؤال عن مبيعات، اذكر الأرقام بوضوح (المبيعات بالدينار، الواصل، الراجع، نسبة الاستلام).
-إذا كان السؤال عن مخزن، أذكر المنتجات الناقصة ورصيدها.
+قواعد مهمة جداً:
+- التزم بنسبة 100% بالأرقام الموجودة في البيانات أعلاه ولا تخترع أرقاماً من عندك إطلاقاً.
+- إذا كان السؤال عن يوم محدد، اذكر اسم اليوم والتاريخ بوضوح واذكر عدد الطلبات الدقيق والإجمالي المالي وحالات الطلبات (المشحونة، الواصلة، المؤجلة) وأبرز الموظفين والمحافظات.
+- إذا كان السؤال بحثاً عن طلب ولم تجد نتائج، أبلغه بلطف واطلب منه التأكد من رقم الهاتف أو الاسم.
 
 أجب المستخدم مباشرة:
 `;
