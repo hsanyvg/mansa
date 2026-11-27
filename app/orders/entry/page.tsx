@@ -36,6 +36,44 @@ interface CartItem {
   unitPrice: number;
 }
 
+function toEnglishDigits(str: string | number): string {
+  if (str === null || str === undefined) return '';
+  return str.toString()
+    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString())
+    .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString());
+}
+
+function normalizeIraqiPhone(raw: any): { phone: string; isValid: boolean; warning: string } {
+  if (!raw) return { phone: '', isValid: false, warning: '' };
+  
+  let str = toEnglishDigits(raw).trim();
+  let digits = str.replace(/\D/g, '');
+
+  if (digits.startsWith('00964')) {
+    digits = digits.slice(5);
+  } else if (digits.startsWith('964')) {
+    digits = digits.slice(3);
+  }
+
+  if (digits.startsWith('7') && digits.length === 10) {
+    digits = '0' + digits;
+  }
+
+  const isValid = digits.length === 11 && digits.startsWith('07');
+  let warning = '';
+  if (digits.length === 0) {
+    warning = '';
+  } else if (digits.length < 11) {
+    warning = `⚠️ رقم ناقص (${digits.length} من 11)`;
+  } else if (digits.length > 11) {
+    warning = `⚠️ رقم زائد (${digits.length} من 11)`;
+  } else if (!digits.startsWith('07')) {
+    warning = '⚠️ يجب أن يبدأ بـ 07';
+  }
+
+  return { phone: digits, isValid, warning };
+}
+
 export default function OrderEntryPage() {
   // Form Data (Right side)
   const [formData, setFormData] = useState({
@@ -2008,26 +2046,59 @@ export default function OrderEntryPage() {
                       />
                     </div>
 
-                    <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                      <label style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem', marginBottom: '4px' }}>📞 رقم الهاتف الأساسي:</label>
-                      <input
-                        type="text"
-                        value={aiExtractedData.customerPhone || ''}
-                        onChange={(e) => setAiExtractedData((prev: any) => ({ ...prev, customerPhone: e.target.value }))}
-                        style={{ width: '100%', padding: '6px 10px', background: 'rgba(15, 23, 42, 0.9)', border: '1px solid #334155', borderRadius: '6px', color: '#38bdf8', fontSize: '0.9rem', direction: 'ltr', outline: 'none' }}
-                      />
-                    </div>
+                    {/* Primary Phone */}
+                    {(() => {
+                      const pInfo = normalizeIraqiPhone(aiExtractedData.customerPhone || '');
+                      return (
+                        <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: pInfo.warning ? '1px solid #ef4444' : '1px solid rgba(255,255,255,0.08)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                            <label style={{ color: '#94a3b8', fontSize: '0.75rem' }}>📞 رقم الهاتف الأساسي:</label>
+                            {pInfo.warning ? (
+                              <span style={{ color: '#f87171', fontSize: '0.72rem', fontWeight: 'bold' }}>{pInfo.warning}</span>
+                            ) : pInfo.isValid ? (
+                              <span style={{ color: '#4ade80', fontSize: '0.72rem', fontWeight: 'bold' }}>✓ رقم صحيح (11 رقم)</span>
+                            ) : null}
+                          </div>
+                          <input
+                            type="text"
+                            value={aiExtractedData.customerPhone || ''}
+                            onChange={(e) => {
+                              const cleaned = normalizeIraqiPhone(e.target.value);
+                              setAiExtractedData((prev: any) => ({ ...prev, customerPhone: cleaned.phone }));
+                            }}
+                            placeholder="07xxxxxxxxx"
+                            style={{ width: '100%', padding: '6px 10px', background: 'rgba(15, 23, 42, 0.9)', border: pInfo.warning ? '1px solid #ef4444' : '1px solid #334155', borderRadius: '6px', color: pInfo.warning ? '#fca5a5' : '#38bdf8', fontSize: '0.95rem', direction: 'ltr', outline: 'none', fontWeight: 'bold' }}
+                          />
+                        </div>
+                      );
+                    })()}
 
-                    <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                      <label style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem', marginBottom: '4px' }}>📱 رقم هاتف احتياطي (إن وجد):</label>
-                      <input
-                        type="text"
-                        value={aiExtractedData.customerPhone2 || ''}
-                        onChange={(e) => setAiExtractedData((prev: any) => ({ ...prev, customerPhone2: e.target.value }))}
-                        placeholder="فارغ"
-                        style={{ width: '100%', padding: '6px 10px', background: 'rgba(15, 23, 42, 0.9)', border: '1px solid #334155', borderRadius: '6px', color: '#38bdf8', fontSize: '0.9rem', direction: 'ltr', outline: 'none' }}
-                      />
-                    </div>
+                    {/* Secondary Phone */}
+                    {(() => {
+                      const p2Info = aiExtractedData.customerPhone2 ? normalizeIraqiPhone(aiExtractedData.customerPhone2) : null;
+                      return (
+                        <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: p2Info?.warning ? '1px solid #ef4444' : '1px solid rgba(255,255,255,0.08)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                            <label style={{ color: '#94a3b8', fontSize: '0.75rem' }}>📱 رقم هاتف احتياطي:</label>
+                            {p2Info?.warning ? (
+                              <span style={{ color: '#f87171', fontSize: '0.72rem', fontWeight: 'bold' }}>{p2Info.warning}</span>
+                            ) : p2Info?.isValid ? (
+                              <span style={{ color: '#4ade80', fontSize: '0.72rem', fontWeight: 'bold' }}>✓ صحيح</span>
+                            ) : null}
+                          </div>
+                          <input
+                            type="text"
+                            value={aiExtractedData.customerPhone2 || ''}
+                            onChange={(e) => {
+                              const cleaned = normalizeIraqiPhone(e.target.value);
+                              setAiExtractedData((prev: any) => ({ ...prev, customerPhone2: cleaned.phone }));
+                            }}
+                            placeholder="فارغ (إن وجد)"
+                            style={{ width: '100%', padding: '6px 10px', background: 'rgba(15, 23, 42, 0.9)', border: p2Info?.warning ? '1px solid #ef4444' : '1px solid #334155', borderRadius: '6px', color: p2Info?.warning ? '#fca5a5' : '#38bdf8', fontSize: '0.95rem', direction: 'ltr', outline: 'none' }}
+                          />
+                        </div>
+                      );
+                    })()}
 
                     <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
                       <label style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem', marginBottom: '4px' }}>📍 المحافظة (مطابقة للنظام):</label>
@@ -2053,13 +2124,26 @@ export default function OrderEntryPage() {
                       />
                     </div>
 
+                    {/* Total Price */}
                     <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                      <label style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem', marginBottom: '4px' }}>💰 السعر الإجمالي (د.ع):</label>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <label style={{ color: '#94a3b8', fontSize: '0.75rem' }}>💰 السعر الإجمالي:</label>
+                        {aiExtractedData.totalPrice > 0 && (
+                          <span style={{ color: '#34d399', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                            {new Intl.NumberFormat('en-US').format(aiExtractedData.totalPrice)} د.ع
+                          </span>
+                        )}
+                      </div>
                       <input
-                        type="number"
-                        value={aiExtractedData.totalPrice || ''}
-                        onChange={(e) => setAiExtractedData((prev: any) => ({ ...prev, totalPrice: Number(e.target.value) || 0 }))}
-                        style={{ width: '100%', padding: '6px 10px', background: 'rgba(15, 23, 42, 0.9)', border: '1px solid #334155', borderRadius: '6px', color: '#34d399', fontSize: '0.95rem', fontWeight: 'bold', outline: 'none' }}
+                        type="text"
+                        value={aiExtractedData.totalPrice ? new Intl.NumberFormat('en-US').format(aiExtractedData.totalPrice) : ''}
+                        onChange={(e) => {
+                          const digitsOnly = toEnglishDigits(e.target.value).replace(/\D/g, '');
+                          const num = parseInt(digitsOnly, 10);
+                          setAiExtractedData((prev: any) => ({ ...prev, totalPrice: isNaN(num) ? 0 : num }));
+                        }}
+                        placeholder="20,000"
+                        style={{ width: '100%', padding: '6px 10px', background: 'rgba(15, 23, 42, 0.9)', border: '1px solid #334155', borderRadius: '6px', color: '#34d399', fontSize: '1rem', fontWeight: 'bold', direction: 'ltr', outline: 'none' }}
                       />
                     </div>
                   </div>
