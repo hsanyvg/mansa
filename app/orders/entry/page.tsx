@@ -83,6 +83,16 @@ export default function OrderEntryPage() {
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [notificationModal, setNotificationModal] = useState({ show: false, message: '' });
 
+  // AI Order Modal State
+  const [showAiModal, setShowAiModal] = useState<boolean>(false);
+  const [aiRawText, setAiRawText] = useState<string>('');
+  const [isAiLoading, setIsAiLoading] = useState<boolean>(false);
+  const [aiExtractedData, setAiExtractedData] = useState<any>(null);
+  const [aiError, setAiError] = useState<string>('');
+  const [aiBridgeUrl, setAiBridgeUrl] = useState<string>('https://ais-dev-cpneyqzpaair6eln3zyha6-241357430663.europe-west2.run.app/api/v1/chat');
+  const [showAiSettings, setShowAiSettings] = useState<boolean>(false);
+  const [aiSource, setAiSource] = useState<string>('');
+
   const [baseProducts, setBaseProducts] = useState<Product[]>([]);
   const [compositeProductsData, setCompositeProductsData] = useState<any[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -434,6 +444,99 @@ export default function OrderEntryPage() {
 
   const removeFromCart = (id: string) => {
     setCart(prev => prev.filter(item => item.id !== id));
+  };
+
+  // AI Order Extraction Handlers
+  const handleExtractWithAI = async () => {
+    if (!aiRawText.trim()) {
+      setAiError('يرجى كتابة أو لصق نص المحادثة أولاً.');
+      return;
+    }
+    setIsAiLoading(true);
+    setAiError('');
+    setAiExtractedData(null);
+    setAiSource('');
+
+    try {
+      const res = await fetch('/api/ai/parse-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: aiRawText,
+          bridgeUrl: aiBridgeUrl
+        })
+      });
+
+      const resJson = await res.json();
+      if (!res.ok || !resJson.ok) {
+        throw new Error(resJson.error || 'تعذر استخراج بيانات الطلب');
+      }
+
+      setAiExtractedData(resJson.data);
+      setAiSource(resJson.source || 'ai');
+    } catch (err: any) {
+      setAiError(err?.message || 'حدث خطأ أثناء الاتصال بالذكاء الاصطناعي');
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const handleApplyAiOrder = () => {
+    if (!aiExtractedData) return;
+
+    // 1. Map governorate to matching item in governoratesList
+    let matchedGov = '';
+    if (aiExtractedData.governorate) {
+      const cleanGov = aiExtractedData.governorate.trim().toLowerCase();
+      matchedGov = governoratesList.find(g => {
+        const baseG = g.split(' ')[0].toLowerCase();
+        return g.toLowerCase().includes(cleanGov) || cleanGov.includes(baseG);
+      }) || aiExtractedData.governorate;
+    }
+
+    // 2. Update form data
+    setFormData(prev => ({
+      ...prev,
+      customerName: aiExtractedData.customerName || prev.customerName,
+      customerPhone: aiExtractedData.customerPhone || prev.customerPhone,
+      customerPhone2: aiExtractedData.customerPhone2 || prev.customerPhone2,
+      governorate: matchedGov || prev.governorate,
+      region: aiExtractedData.region || prev.region,
+      notes: aiExtractedData.notes ? (prev.notes ? `${prev.notes} | ${aiExtractedData.notes}` : aiExtractedData.notes) : prev.notes,
+    }));
+
+    // 3. Set total price if available
+    if (aiExtractedData.totalPrice && aiExtractedData.totalPrice > 0) {
+      setManualTotal(aiExtractedData.totalPrice.toString());
+    }
+
+    // 4. Try matching products in cart if extracted
+    if (aiExtractedData.items && aiExtractedData.items.length > 0) {
+      aiExtractedData.items.forEach((item: any) => {
+        const pName = (item.productName || '').trim().toLowerCase();
+        if (pName && !pName.includes('مستخرج')) {
+          const matched = baseProducts.find(p => p.name && p.name.trim().toLowerCase().includes(pName)) ||
+                          baseProducts.find(p => pName.includes(p.name?.trim().toLowerCase()));
+          if (matched) {
+            const qty = Number(item.quantity) || 1;
+            const price = (matched.units && matched.units.length > 0) ? matched.units[0].selling : 0;
+            setCart(prev => {
+              const existing = prev.find(ci => ci.id === matched.id);
+              if (existing) {
+                return prev.map(ci => ci.id === matched.id ? { ...ci, quantity: ci.quantity + qty } : ci);
+              }
+              return [...prev, { id: matched.id, product: matched, quantity: qty, unitPrice: price }];
+            });
+          }
+        }
+      });
+    }
+
+    setShowAiModal(false);
+    setNotificationModal({
+      show: true,
+      message: '✨ تم استخراج وتعبئة بيانات الزبون والطلب بنجاح بواسطة الذكاء الاصطناعي!'
+    });
   };
 
   // Search logic
@@ -981,6 +1084,30 @@ export default function OrderEntryPage() {
           <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#94a3b8' }}>اختر بين الإدخال الفردي المفصل للزبائن، أو تسجيل المبيعات الواصلة السريعة دفعة واحدة</p>
         </div>
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button 
+            type="button"
+            onClick={() => {
+              setShowAiModal(true);
+              setAiError('');
+            }}
+            style={{ 
+              padding: '0.7rem 1.25rem', 
+              background: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #d946ef 100%)', 
+              color: '#fff', 
+              fontWeight: 'bold', 
+              border: 'none', 
+              borderRadius: '8px', 
+              cursor: 'pointer', 
+              display: 'flex', 
+              alignItems: 'center', 
+              gap: '8px', 
+              boxShadow: '0 4px 15px rgba(139, 92, 246, 0.4)', 
+              fontSize: '0.95rem' 
+            }}
+          >
+            <span style={{ fontSize: '1.15rem' }}>✨</span>
+            <span>إدخال ذكي بالذكاء الاصطناعي (AI)</span>
+          </button>
           <button 
             type="button"
             onClick={() => setShowQuickSaleModal(true)}
@@ -1756,6 +1883,212 @@ export default function OrderEntryPage() {
               </button>
             </div>
 
+          </div>
+        </div>
+      )}
+      {/* AI Order Extraction Modal */}
+      {showAiModal && (
+        <div className={styles.modalOverlay} style={{ zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0, 0, 0, 0.85)', backdropFilter: 'blur(8px)', padding: '1rem' }}>
+          <div style={{ background: '#0f172a', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: '16px', width: '95%', maxWidth: '750px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(139, 92, 246, 0.3)' }}>
+            
+            {/* Header */}
+            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'linear-gradient(90deg, rgba(99, 102, 241, 0.15) 0%, rgba(217, 70, 239, 0.15) 100%)' }}>
+              <h2 style={{ margin: 0, color: '#fff', fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span style={{ fontSize: '1.4rem' }}>🤖</span>
+                <span>إدخال الطلب بالذكاء الاصطناعي (وصلة الذكاء)</span>
+              </h2>
+              <button 
+                type="button" 
+                onClick={() => { setShowAiModal(false); setAiExtractedData(null); setAiError(''); }}
+                style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '1.5rem', cursor: 'pointer', lineHeight: 1 }}
+              >
+                ×
+              </button>
+            </div>
+
+            {/* Body */}
+            <div style={{ padding: '1.5rem', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              
+              {/* Instructions */}
+              <div style={{ background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.25)', borderRadius: '10px', padding: '0.9rem 1.1rem', color: '#c7d2fe', fontSize: '0.88rem', lineHeight: '1.6' }}>
+                💡 <strong>طريقة الاستخدام:</strong> الصق نص محادثة الزبون من الواتساب أو الإنستغرام كما هي، وسيقوم الذكاء الاصطناعي باستخراج اسم الزبون، ورقم الهاتف، والمحافظة، والعنوان، والسعر، والملاحظات تلقائياً وتعبئتها في الاستمارة فوراً.
+              </div>
+
+              {/* Sample Quick Fill Buttons */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ color: '#94a3b8', fontSize: '0.8rem', fontWeight: 'bold' }}>نماذج تجريبية سريعة:</span>
+                <button
+                  type="button"
+                  onClick={() => setAiRawText("السلام عليكم خوية\nاريد احجز هذا المنتج\nالاسم: كرار حيدر علي\nالرقم: 07801234567\nرقم ثاني: 07709876543\nالمحافظة: النجف الاشرف\nالمنطقة: حي السلام قرب جامع الامام\nالسعر الكلي: 35000 مع التوصيل\nالعدد: 2\nملاحظة: التوصيل بعد الساعة 5 العصر")}
+                  style={{ padding: '4px 10px', background: 'rgba(255, 255, 255, 0.08)', color: '#a5b4fc', border: '1px solid rgba(165, 180, 252, 0.2)', borderRadius: '6px', fontSize: '0.8rem', cursor: 'pointer' }}
+                >
+                  📍 تجربة (النجف)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiRawText("مرحبا اريد اطلب\nالاسم: سارة احمد\nالموبايل: 07712345678\nبغداد - المنصور شارع الرواد مقابيل مطعم الساعة\nالسعر 25 الف\nالملاحظة: الاتصال قبل الوصول بنصف ساعة")}
+                  style={{ padding: '4px 10px', background: 'rgba(255, 255, 255, 0.08)', color: '#a5b4fc', border: '1px solid rgba(165, 180, 252, 0.2)', borderRadius: '6px', fontSize: '0.8rem', cursor: 'pointer' }}
+                >
+                  📍 تجربة (بغداد)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiRawText("هلو عيني، سجل طلبية باسم مصطفى البصراوي\nرقمي 07788990011\nالبصرة - العشار شارع الكويت\nالسعر 40000")}
+                  style={{ padding: '4px 10px', background: 'rgba(255, 255, 255, 0.08)', color: '#a5b4fc', border: '1px solid rgba(165, 180, 252, 0.2)', borderRadius: '6px', fontSize: '0.8rem', cursor: 'pointer' }}
+                >
+                  📍 تجربة (البصرة)
+                </button>
+              </div>
+
+              {/* Text Area */}
+              <div>
+                <label style={{ display: 'block', color: '#e2e8f0', fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '6px' }}>
+                  📝 نص محادثة الزبون:
+                </label>
+                <textarea
+                  rows={6}
+                  value={aiRawText}
+                  onChange={(e) => setAiRawText(e.target.value)}
+                  placeholder="الصق رسالة الزبون من الواتساب أو الإنستغرام هنا..."
+                  style={{ width: '100%', padding: '0.85rem', background: 'rgba(0, 0, 0, 0.5)', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: '10px', color: '#fff', fontSize: '0.92rem', lineHeight: '1.5', resize: 'vertical', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              {/* Collapsible Settings */}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowAiSettings(!showAiSettings)}
+                  style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '0.82rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', padding: 0 }}
+                >
+                  <span>{showAiSettings ? '▼ إخفاء إعدادات البوابة' : '◀ ⚙️ إعدادات رابط وصلة الذكاء (API Bridge)'}</span>
+                </button>
+                {showAiSettings && (
+                  <div style={{ marginTop: '8px', padding: '0.75rem', background: 'rgba(0, 0, 0, 0.3)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '8px' }}>
+                    <label style={{ display: 'block', color: '#94a3b8', fontSize: '0.78rem', marginBottom: '4px' }}>
+                      رابط نقطة الاتصال (Endpoint):
+                    </label>
+                    <input
+                      type="text"
+                      value={aiBridgeUrl}
+                      onChange={(e) => setAiBridgeUrl(e.target.value)}
+                      style={{ width: '100%', padding: '0.5rem', background: '#020617', border: '1px solid #334155', borderRadius: '6px', color: '#38bdf8', fontSize: '0.82rem', direction: 'ltr', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Extract Button */}
+              <div>
+                <button
+                  type="button"
+                  disabled={isAiLoading || !aiRawText.trim()}
+                  onClick={handleExtractWithAI}
+                  style={{
+                    width: '100%',
+                    padding: '0.85rem',
+                    background: (!aiRawText.trim() || isAiLoading) ? '#334155' : 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #d946ef 100%)',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: '10px',
+                    fontWeight: 'bold',
+                    fontSize: '1rem',
+                    cursor: (!aiRawText.trim() || isAiLoading) ? 'not-allowed' : 'pointer',
+                    boxShadow: aiRawText.trim() ? '0 4px 15px rgba(139, 92, 246, 0.4)' : 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '10px'
+                  }}
+                >
+                  {isAiLoading ? '⏳ جاري المعالجة والاستخراج بالذكاء الاصطناعي...' : '⚡ استخراج بيانات الطلب فوراً'}
+                </button>
+              </div>
+
+              {/* Error Banner */}
+              {aiError && (
+                <div style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '8px', padding: '0.75rem 1rem', color: '#fca5a5', fontSize: '0.88rem' }}>
+                  ⚠️ {aiError}
+                </div>
+              )}
+
+              {/* Extracted Preview Result */}
+              {aiExtractedData && (
+                <div style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '12px', padding: '1.25rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid rgba(16, 185, 129, 0.2)', paddingBottom: '0.5rem' }}>
+                    <div style={{ color: '#10b981', fontWeight: 'bold', fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span>✅ تم استخراج البيانات بنجاح:</span>
+                    </div>
+                    {aiSource && (
+                      <span style={{ fontSize: '0.75rem', background: 'rgba(16, 185, 129, 0.2)', color: '#6ee7b7', padding: '2px 8px', borderRadius: '4px' }}>
+                        المصدر: {aiSource === 'bridge_ai' ? 'وصلة الذكاء (Cloud Run)' : 'المحلل الذكي المباشر'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem', fontSize: '0.88rem' }}>
+                    <div style={{ background: 'rgba(0,0,0,0.3)', padding: '0.6rem 0.8rem', borderRadius: '8px' }}>
+                      <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem' }}>اسم الزبون:</span>
+                      <strong style={{ color: '#fff', fontSize: '0.95rem' }}>{aiExtractedData.customerName || '---'}</strong>
+                    </div>
+
+                    <div style={{ background: 'rgba(0,0,0,0.3)', padding: '0.6rem 0.8rem', borderRadius: '8px' }}>
+                      <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem' }}>رقم الهاتف:</span>
+                      <strong style={{ color: '#38bdf8', fontSize: '0.95rem', direction: 'ltr', display: 'inline-block' }}>{aiExtractedData.customerPhone || '---'}</strong>
+                    </div>
+
+                    {aiExtractedData.customerPhone2 && (
+                      <div style={{ background: 'rgba(0,0,0,0.3)', padding: '0.6rem 0.8rem', borderRadius: '8px' }}>
+                        <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem' }}>رقم ثاني:</span>
+                        <strong style={{ color: '#38bdf8', fontSize: '0.95rem', direction: 'ltr', display: 'inline-block' }}>{aiExtractedData.customerPhone2}</strong>
+                      </div>
+                    )}
+
+                    <div style={{ background: 'rgba(0,0,0,0.3)', padding: '0.6rem 0.8rem', borderRadius: '8px' }}>
+                      <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem' }}>المحافظة:</span>
+                      <strong style={{ color: '#fbbf24', fontSize: '0.95rem' }}>{aiExtractedData.governorate || '---'}</strong>
+                    </div>
+
+                    <div style={{ background: 'rgba(0,0,0,0.3)', padding: '0.6rem 0.8rem', borderRadius: '8px' }}>
+                      <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem' }}>المنطقة / العنوان:</span>
+                      <strong style={{ color: '#fff', fontSize: '0.9rem' }}>{aiExtractedData.region || '---'}</strong>
+                    </div>
+
+                    <div style={{ background: 'rgba(0,0,0,0.3)', padding: '0.6rem 0.8rem', borderRadius: '8px' }}>
+                      <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem' }}>السعر المستخرج:</span>
+                      <strong style={{ color: '#34d399', fontSize: '1rem' }}>
+                        {aiExtractedData.totalPrice ? `${new Intl.NumberFormat('en-US').format(aiExtractedData.totalPrice)} د.ع` : 'حسب المواد'}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {aiExtractedData.notes && (
+                    <div style={{ marginTop: '0.75rem', background: 'rgba(0,0,0,0.3)', padding: '0.6rem 0.8rem', borderRadius: '8px' }}>
+                      <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem' }}>الملاحظات:</span>
+                      <span style={{ color: '#cbd5e1' }}>{aiExtractedData.notes}</span>
+                    </div>
+                  )}
+
+                  <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setAiExtractedData(null)}
+                      style={{ padding: '0.6rem 1.25rem', background: 'rgba(255, 255, 255, 0.1)', color: '#cbd5e1', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}
+                    >
+                      إعادة المحاولة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleApplyAiOrder}
+                      style={{ padding: '0.65rem 1.75rem', background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.95rem', boxShadow: '0 4px 12px rgba(16, 185, 129, 0.4)', display: 'flex', alignItems: 'center', gap: '8px' }}
+                    >
+                      <span>🚀 تطبيق وتعبئة الاستمارة فوراً</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            </div>
           </div>
         </div>
       )}
