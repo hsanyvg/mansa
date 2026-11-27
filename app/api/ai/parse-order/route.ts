@@ -2,25 +2,38 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
 const SYSTEM_INSTRUCTION = `
-أنت مساعد ذكي مخصص لمنظومة إدارة طلبات التجارة الإلكترونية والمخازن في العراق (منصة منسا).
-مهمتك: تحليل رسالة أو محادثة الزبون العراقي واستخراج بيانات الشحن بدقة متناهية.
-يجب أن ترجع النتيجة ككائن JSON صالح فقط بدون أي كود ماركداون وبدون أي شروحات، بالصيغة التالية تماماً:
+أنت مساعد ذكي فائق الدقة مخصص لمنظومة إدارة طلبات التجارة الإلكترونية والمخازن في العراق (منصة منسا).
+مهمتك: تحليل رسالة أو محادثة الزبون العراقي واستخراج بيانات الشحن بدقة.
+
+قواعد صارمة جداً:
+1. "customerName": استخرج اسم الشخص فقط إن كان مذكوراً صراحة. إذا لم يذكر الزبون اسمه الصريح (مثل كتابة العنوان ورقم الهاتف والسعر فقط)، اتركه فارغاً تماماً ""، ولا تضع فيه اسم المنطقة أو الحي أو الشارع إطلاقاً!
+2. "governorate": يجب أن تكون المحافظة العراقية حصراً مطابقة لإحدى المحافظات الـ 18 التالية بالصيغة المحددة:
+["بغداد", "البصرة", "نينوى (الموصل)", "أربيل", "النجف", "ذي قار (الناصرية)", "كركوك", "الأنبار (الرمادي)", "ديالى (بعقوبة)", "المثنى (السماوة)", "القادسية (الديوانية)", "ميسان (العمارة)", "واسط (الكوت)", "صلاح الدين (تكريت)", "دهوك", "السليمانية", "بابل (الحلة)", "كربلاء"]
+ملاحظة: إذا ذكر الزبون منطقة تابعة لمحافظة (مثلاً "بغداد الجديدة" أو "المنصور" أو "الكرادة" أو "حي النصر") فالمحافظة هي "بغداد". إذا ذكر "الزبير" فالمحافظة "البصرة"، إذا ذكر "الفلوجة" فالمحافظة "الأنبار (الرمادي)"، إلخ.
+3. "region": المنطقة أو الحي أو الشارع وأقرب نقطة دالة بدون اسم المحافظة إن أمكن (مثال: "الجديدة، حي النصر").
+4. "customerPhone": رقم الهاتف العراقي الأساسي يبدأ بـ 07 ويتكون من 11 رقم.
+5. "customerPhone2": الرقم الاحتياطي إن وجد أو فارغ "".
+6. "totalPrice": السعر المستخرج كرقم (مثال: "25 الف" تصبح 25000).
+7. "notes": أي ملاحظات إضافية بخصوص موعد أو طريقة الاستلام.
+
+يجب إرجاع النتيجة ككائن JSON صالح فقط بدون ماركداون:
 {
-  "customerName": "اسم الزبون",
-  "customerPhone": "رقم الهاتف الأساسي يبدأ بـ 07 ويتكون من 11 رقم",
-  "customerPhone2": "الرقم الاحتياطي إن وجد أو فارغ",
-  "governorate": "المحافظة العراقية (بغداد، البصرة، أربيل، النجف، كربلاء، ذي قار، الأنبار، بابل، ديالى، كركوك، ميسان، المثنى، نينوى، القادسية، صلاح الدين، السليمانية، واسط، دهوك)",
-  "region": "المنطقة والحي وأقرب نقطة دالة",
-  "notes": "أي ملاحظات إضافية حول وقت التوصيل أو المنتج أو طريقة الاستلام",
+  "customerName": "",
+  "customerPhone": "07714265672",
+  "customerPhone2": "",
+  "governorate": "بغداد",
+  "region": "الجديدة، حي النصر",
   "totalPrice": 25000,
-  "items": [
-    {
-      "productName": "اسم المادة أو المنتج والموديل واللون والقياس",
-      "quantity": 1
-    }
-  ]
+  "notes": ""
 }
 `;
+
+const IRAQ_GOVS_LIST = [
+  "بغداد", "البصرة", "نينوى (الموصل)", "أربيل", "النجف", "ذي قار (الناصرية)",
+  "كركوك", "الأنبار (الرمادي)", "ديالى (بعقوبة)", "المثنى (السماوة)",
+  "القادسية (الديوانية)", "ميسان (العمارة)", "واسط (الكوت)", "صلاح الدين (تكريت)",
+  "دهوك", "السليمانية", "بابل (الحلة)", "كربلاء"
+];
 
 export async function POST(req: NextRequest) {
   try {
@@ -73,10 +86,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // If Gemini didn't return valid data, run fast smart Iraqi-order regex/NLP parser
-    if (!parsedData || !parsedData.customerName) {
+    // If Gemini didn't return valid data, run fallback parser
+    if (!parsedData || !parsedData.customerPhone) {
       parsedData = parseIraqiOrderLocally(text, parsedData);
     }
+
+    // Normalize governorate to exact system list
+    parsedData.governorate = matchGov(parsedData.governorate || text);
 
     return NextResponse.json({
       ok: true,
@@ -92,6 +108,64 @@ export async function POST(req: NextRequest) {
   }
 }
 
+function matchGov(input: string): string {
+  if (!input) return 'بغداد';
+  const clean = input.trim().toLowerCase();
+
+  const direct = IRAQ_GOVS_LIST.find(g => g.toLowerCase() === clean);
+  if (direct) return direct;
+
+  const MAP: [string, string][] = [
+    ['بغداد', 'بغداد'],
+    ['بصرة', 'البصرة'],
+    ['بصره', 'البصرة'],
+    ['موصل', 'نينوى (الموصل)'],
+    ['نينوى', 'نينوى (الموصل)'],
+    ['اربيل', 'أربيل'],
+    ['أربيل', 'أربيل'],
+    ['نجف', 'النجف'],
+    ['ناصرية', 'ذي قار (الناصرية)'],
+    ['ناصريه', 'ذي قار (الناصرية)'],
+    ['ذي قار', 'ذي قار (الناصرية)'],
+    ['كركوك', 'كركوك'],
+    ['رمادي', 'الأنبار (الرمادي)'],
+    ['انبار', 'الأنبار (الرمادي)'],
+    ['أنبار', 'الأنبار (الرمادي)'],
+    ['فلوجة', 'الأنبار (الرمادي)'],
+    ['فلوجه', 'الأنبار (الرمادي)'],
+    ['ديالى', 'ديالى (بعقوبة)'],
+    ['بعقوبة', 'ديالى (بعقوبة)'],
+    ['بعقوبه', 'ديالى (بعقوبة)'],
+    ['سماوة', 'المثنى (السماوة)'],
+    ['سماوه', 'المثنى (السماوة)'],
+    ['مثنى', 'المثنى (السماوة)'],
+    ['ديوانية', 'القادسية (الديوانية)'],
+    ['ديوانيه', 'القادسية (الديوانية)'],
+    ['قادسية', 'القادسية (الديوانية)'],
+    ['عمارة', 'ميسان (العمارة)'],
+    ['عماره', 'ميسان (العمارة)'],
+    ['ميسان', 'ميسان (العمارة)'],
+    ['كوت', 'واسط (الكوت)'],
+    ['واسط', 'واسط (الكوت)'],
+    ['تكريت', 'صلاح الدين (تكريت)'],
+    ['سامراء', 'صلاح الدين (تكريت)'],
+    ['صلاح الدين', 'صلاح الدين (تكريت)'],
+    ['دهوك', 'دهوك'],
+    ['سليمانية', 'السليمانية'],
+    ['سليمانيه', 'السليمانية'],
+    ['حلة', 'بابل (الحلة)'],
+    ['حله', 'بابل (الحلة)'],
+    ['بابل', 'بابل (الحلة)'],
+    ['كربلاء', 'كربلاء']
+  ];
+
+  for (const [kw, gName] of MAP) {
+    if (clean.includes(kw)) return gName;
+  }
+
+  return IRAQ_GOVS_LIST.find(g => g.includes(clean) || clean.includes(g)) || 'بغداد';
+}
+
 function parseIraqiOrderLocally(text: string, existingPartial: any = {}) {
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
 
@@ -100,80 +174,40 @@ function parseIraqiOrderLocally(text: string, existingPartial: any = {}) {
   const primaryPhone = phoneMatches[0] || existingPartial?.customerPhone || '';
   const secondaryPhone = phoneMatches[1] || existingPartial?.customerPhone2 || '';
 
-  // 2. Iraqi Governorates matching
-  const IRAQI_GOVS = [
-    'بغداد', 'البصرة', 'أربيل', 'اربيل', 'النجف', 'كربلاء', 'ذي قار', 'الناصرية',
-    'الأنبار', 'الانبار', 'بابل', 'الحلة', 'ديالى', 'بعقوبة', 'كركوك', 'ميسان', 'العمارة',
-    'المثنى', 'السماوة', 'نينوى', 'الموصل', 'القادسية', 'الديوانية', 'صلاح الدين', 'تكريت',
-    'السليمانية', 'واسط', 'الكوت', 'دهوك'
-  ];
+  // 2. Governorate
+  const detectedGov = matchGov(existingPartial?.governorate || text);
 
-  let detectedGov = existingPartial?.governorate || '';
-  if (!detectedGov) {
-    for (const gov of IRAQI_GOVS) {
-      if (text.includes(gov)) {
-        if (gov === 'الناصرية') detectedGov = 'ذي قار';
-        else if (gov === 'الحلة') detectedGov = 'بابل';
-        else if (gov === 'بعقوبة') detectedGov = 'ديالى';
-        else if (gov === 'العمارة') detectedGov = 'ميسان';
-        else if (gov === 'السماوة') detectedGov = 'المثنى';
-        else if (gov === 'الموصل') detectedGov = 'نينوى';
-        else if (gov === 'الديوانية') detectedGov = 'القادسية';
-        else if (gov === 'تكريت') detectedGov = 'صلاح الدين';
-        else if (gov === 'الكوت') detectedGov = 'واسط';
-        else if (gov === 'اربيل') detectedGov = 'أربيل';
-        else if (gov === 'الانبار') detectedGov = 'الأنبار';
-        else detectedGov = gov;
-        break;
-      }
-    }
-  }
-
-  // 3. Name extraction heuristic
+  // 3. Name extraction: ONLY if explicitly prefixed, never guess address as name!
   let customerName = existingPartial?.customerName || '';
   if (!customerName) {
-    const nameLineRegex = /(?:الاسم|اسم|زبون|مشتري|السيد|الاخ|الأخ)\s*[:=\-]?\s*([^\n,،]+)/i;
+    const nameLineRegex = /(?:الاسم|اسم الزبون|المشتري|السيد|الاخ|الأخ)\s*[:=\-]?\s*([^\n,،]+)/i;
     const nameMatch = text.match(nameLineRegex);
     if (nameMatch && nameMatch[1]) {
-      customerName = nameMatch[1].trim();
-    } else {
-      for (const line of lines) {
-        if (
-          !line.includes('07') &&
-          !line.includes('العنوان') &&
-          !line.includes('محافظة') &&
-          !line.includes('دينار') &&
-          !line.includes('الف') &&
-          !line.includes('سعر') &&
-          line.split(' ').length >= 2 &&
-          line.split(' ').length <= 4
-        ) {
-          customerName = line;
-          break;
-        }
+      const candidate = nameMatch[1].trim();
+      if (!candidate.includes('حي') && !candidate.includes('شارع') && !candidate.includes('07')) {
+        customerName = candidate;
       }
     }
   }
 
-  // 4. Region & Address heuristic
+  // 4. Region & Address
   let region = existingPartial?.region || '';
   if (!region) {
-    const addrLineRegex = /(?:العنوان|عنوان|المنطقة|منطقة|الموقع|الشارع)\s*[:=\-]?\s*([^\n]+)/i;
-    const addrMatch = text.match(addrLineRegex);
-    if (addrMatch && addrMatch[1]) {
-      region = addrMatch[1].trim();
-    } else {
-      const addressCandidates = lines.filter(l => 
-        (l.includes('شارع') || l.includes('قرب') || l.includes('مقابل') || l.includes('حي') || l.includes('فرع') || l.includes('محلة')) &&
-        !l.includes('07')
-      );
-      if (addressCandidates.length > 0) {
-        region = addressCandidates.join(' - ');
-      }
+    const addressCandidates = lines.filter(l => 
+      !l.includes('07') &&
+      !l.includes('دينار') &&
+      !l.includes('الف') &&
+      !l.includes('سعر') &&
+      (l.includes('حي') || l.includes('شارع') || l.includes('منطقة') || l.includes('قرب') || l.includes('مقابل') || l.includes('محلة') || l.includes('فرع') || l.includes('بغداد') || l.includes('البصرة'))
+    );
+    if (addressCandidates.length > 0) {
+      region = addressCandidates.join(' - ');
+    } else if (lines.length > 0) {
+      region = lines[0];
     }
   }
 
-  // 5. Total Price extraction
+  // 5. Total Price
   let totalPrice = existingPartial?.totalPrice || 0;
   if (!totalPrice) {
     const priceMatch = text.match(/(\d{1,3}(?:[,\.]\d{3})*|\d+)\s*(?:الف|ألف|دينار|د\.ع|iqd)/i);
@@ -187,13 +221,12 @@ function parseIraqiOrderLocally(text: string, existingPartial: any = {}) {
   }
 
   return {
-    customerName: customerName || 'زبون جديد',
+    customerName: customerName || '',
     customerPhone: primaryPhone,
     customerPhone2: secondaryPhone,
-    governorate: detectedGov || 'بغداد',
+    governorate: detectedGov,
     region: region || '',
     notes: existingPartial?.notes || '',
-    totalPrice: totalPrice || 0,
-    items: existingPartial?.items && existingPartial.items.length > 0 ? existingPartial.items : [{ productName: 'طلب محادثة', quantity: 1 }]
+    totalPrice: totalPrice || 0
   };
 }
