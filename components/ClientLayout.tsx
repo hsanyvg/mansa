@@ -7,6 +7,7 @@ import styles from './ClientLayout.module.css';
 import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User, GoogleAuthProvider, signInWithPopup, signInWithCustomToken } from "firebase/auth";
 import { auth, db } from "../lib/firebase";
 import { doc, collection, writeBatch, getDoc } from "firebase/firestore";
+import AiAssistantWidget from './AiAssistantWidget';
 
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -711,6 +712,9 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
       <div className={styles.contentWrapper}>
         {children}
       </div>
+
+      {/* Global Mansa AI Floating Assistant */}
+      <AiAssistantWidget />
     </div>
   );
 }
