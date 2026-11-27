@@ -130,6 +130,7 @@ export default function OrderEntryPage() {
   const [aiBridgeUrl, setAiBridgeUrl] = useState<string>('https://ais-dev-cpneyqzpaair6eln3zyha6-241357430663.europe-west2.run.app/api/v1/chat');
   const [showAiSettings, setShowAiSettings] = useState<boolean>(false);
   const [aiSource, setAiSource] = useState<string>('');
+  const [inlineAiText, setInlineAiText] = useState<string>('');
 
   const [baseProducts, setBaseProducts] = useState<Product[]>([]);
   const [compositeProductsData, setCompositeProductsData] = useState<any[]>([]);
@@ -570,6 +571,69 @@ export default function OrderEntryPage() {
       show: true,
       message: '✨ تم تعبئة بيانات الزبون بالذكاء الاصطناعي بنجاح! يمكنك الآن اختيار المنتجات يدوياً وتعديل أي حقل.'
     });
+  };
+
+  const handleInlineAiExtract = async () => {
+    if (!inlineAiText.trim()) {
+      setNotificationModal({ show: true, message: 'يرجى لصق نص المحادثة أولاً في المربع المخصص.' });
+      return;
+    }
+    setIsAiLoading(true);
+    setAiError('');
+
+    try {
+      const res = await fetch('/api/ai/parse-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: inlineAiText })
+      });
+
+      const resJson = await res.json();
+      if (!res.ok || !resJson.ok) {
+        throw new Error(resJson.error || 'تعذر استخراج بيانات الطلب');
+      }
+
+      // 1. Employee / Current logged-in user name
+      const emp = employees.find(e => e.id === selectedEmployeeId);
+      const bookingEmp = employees.find(e => e.id === selectedBookingEmployeeId);
+      const systemUserName = bookingEmp?.name || emp?.name || auth.currentUser?.displayName || 'المدير';
+
+      // 2. Strict Governorate match
+      const rawGov = (resJson.data?.governorate || '').trim().toLowerCase();
+      let matchedGov = governoratesList.find(g => {
+        const baseG = g.split(' ')[0].toLowerCase();
+        return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
+      }) || resJson.data?.governorate || 'بغداد';
+
+      // 3. Update form fields
+      setFormData(prev => ({
+        ...prev,
+        customerName: systemUserName,
+        customerPhone: resJson.data?.customerPhone || prev.customerPhone,
+        customerPhone2: resJson.data?.customerPhone2 || prev.customerPhone2,
+        governorate: matchedGov || prev.governorate,
+        region: resJson.data?.region || prev.region,
+        notes: resJson.data?.notes ? (prev.notes ? `${prev.notes} | ${resJson.data.notes}` : resJson.data.notes) : prev.notes,
+      }));
+
+      // 4. Update total amount if parsed
+      if (resJson.data?.totalPrice && resJson.data.totalPrice > 0) {
+        setManualTotal(resJson.data.totalPrice.toString());
+      }
+
+      setInlineAiText('');
+      setNotificationModal({
+        show: true,
+        message: '✨ تم استخراج بيانات الطلب وتعبئتها في الحقول بنجاح! يمكنك الآن اختيار المنتجات يدوياً وتعديل أي حقل.'
+      });
+    } catch (err: any) {
+      setNotificationModal({
+        show: true,
+        message: `⚠️ خطأ: ${err?.message || 'تعذر الاتصال بالذكاء الاصطناعي'}`
+      });
+    } finally {
+      setIsAiLoading(false);
+    }
   };
 
   // Search logic
@@ -1226,6 +1290,53 @@ export default function OrderEntryPage() {
                   <option key={emp.id} value={emp.id}>{emp.name}</option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          {/* إدخال طلبات بالذكاء */}
+          <div className={styles.formGroup} style={{ background: 'rgba(139, 92, 246, 0.08)', padding: '0.85rem 1rem', borderRadius: '8px', border: '1px solid rgba(139, 92, 246, 0.35)', marginBottom: '1.5rem', alignItems: 'flex-start' }}>
+            <label className={styles.label} style={{ color: '#c4b5fd', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span style={{ fontSize: '0.95rem', fontWeight: 'bold' }}>🤖 إدخال طلبات بالذكاء</span>
+              <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 'normal' }}>(الصق محادثة الزبون)</span>
+            </label>
+            <div style={{ flex: 1, display: 'flex', gap: '10px', alignItems: 'center' }}>
+              <textarea 
+                rows={2}
+                className={styles.textarea}
+                style={{ minHeight: '55px', marginBottom: 0, background: 'rgba(15, 23, 42, 0.9)', border: '1px solid rgba(139, 92, 246, 0.3)', color: '#fff', fontSize: '0.9rem' }}
+                placeholder="الصق نص محادثة الزبون من الواتساب هنا، واضغط Enter أو زر الاستخراج لتعبئة الحقول أدناه تلقائياً..."
+                value={inlineAiText}
+                onChange={(e) => setInlineAiText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleInlineAiExtract();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={isAiLoading || !inlineAiText.trim()}
+                onClick={handleInlineAiExtract}
+                style={{
+                  padding: '0.75rem 1.25rem',
+                  background: (!inlineAiText.trim() || isAiLoading) ? '#334155' : 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #d946ef 100%)',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '6px',
+                  fontWeight: 'bold',
+                  fontSize: '0.9rem',
+                  cursor: (!inlineAiText.trim() || isAiLoading) ? 'not-allowed' : 'pointer',
+                  boxShadow: inlineAiText.trim() ? '0 4px 15px rgba(139, 92, 246, 0.4)' : 'none',
+                  whiteSpace: 'nowrap',
+                  height: '55px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                {isAiLoading ? '⏳ جاري الاستخراج...' : '⚡ استخراج وتعبئة'}
+              </button>
             </div>
           </div>
 
