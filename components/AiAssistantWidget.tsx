@@ -222,6 +222,13 @@ export default function AiAssistantWidget() {
     '⚠️ كم طلب راجع عدنا؟'
   ];
 
+  // Dynamic font scale based on window width (smooth & reasonable scaling - تكبير هادئ وبالمعقول)
+  // Base: 390px -> scale 1.0 (fontSize ~0.88rem / 14px)
+  // 600px: scale 1.08 (fontSize ~0.95rem / 15.2px)
+  // 800px: scale 1.16 (fontSize ~1.02rem / 16.3px)
+  // Max width (950px+): scale capped at 1.22 (fontSize ~1.07rem / 17.1px)
+  const fontScale = Math.min(1.22, Math.max(1.0, 1 + ((size.width - DEFAULT_WIDTH) / 550) * 0.22));
+
   return (
     <>
       {/* Floating Trigger Button */}
@@ -419,7 +426,7 @@ export default function AiAssistantWidget() {
           {/* Quick Prompts Bar */}
           <div
             style={{
-              padding: '0.5rem 0.75rem',
+              padding: `${(0.5 * fontScale).toFixed(2)}rem ${(0.75 * fontScale).toFixed(2)}rem`,
               background: 'rgba(0, 0, 0, 0.3)',
               borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
               display: 'flex',
@@ -435,12 +442,12 @@ export default function AiAssistantWidget() {
                 onClick={() => handleSend(prompt)}
                 disabled={isLoading}
                 style={{
-                  padding: '4px 10px',
+                  padding: `${(4 * fontScale).toFixed(0)}px ${(10 * fontScale).toFixed(0)}px`,
                   background: 'rgba(139, 92, 246, 0.12)',
                   border: '1px solid rgba(139, 92, 246, 0.25)',
                   borderRadius: '20px',
                   color: '#c4b5fd',
-                  fontSize: '0.75rem',
+                  fontSize: `${(0.75 * Math.min(1.12, fontScale)).toFixed(2)}rem`,
                   cursor: isLoading ? 'not-allowed' : 'pointer',
                   flexShrink: 0
                 }}
@@ -455,7 +462,7 @@ export default function AiAssistantWidget() {
             style={{
               flex: 1,
               overflowY: 'auto',
-              padding: '1rem',
+              padding: `${(1 * Math.min(1.15, fontScale)).toFixed(2)}rem`,
               display: 'flex',
               flexDirection: 'column',
               gap: '0.85rem'
@@ -466,18 +473,18 @@ export default function AiAssistantWidget() {
                 key={m.id}
                 style={{
                   alignSelf: m.sender === 'user' ? 'flex-start' : 'flex-end',
-                  maxWidth: '88%',
+                  maxWidth: size.width > 600 ? '82%' : '88%',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '2px'
+                  gap: '3px'
                 }}
               >
                 <div
                   style={{
-                    padding: '0.75rem 1rem',
+                    padding: `${(0.75 * Math.min(1.15, fontScale)).toFixed(2)}rem ${(1 * Math.min(1.15, fontScale)).toFixed(2)}rem`,
                     borderRadius: '12px',
-                    fontSize: '0.88rem',
-                    lineHeight: '1.6',
+                    fontSize: `${(0.88 * fontScale).toFixed(2)}rem`,
+                    lineHeight: fontScale > 1.08 ? '1.7' : '1.6',
                     whiteSpace: 'pre-line',
                     background: m.sender === 'user' 
                       ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' 
@@ -493,7 +500,7 @@ export default function AiAssistantWidget() {
                 </div>
                 <span
                   style={{
-                    fontSize: '0.65rem',
+                    fontSize: `${(0.65 * fontScale).toFixed(2)}rem`,
                     color: '#64748b',
                     alignSelf: m.sender === 'user' ? 'flex-start' : 'flex-end',
                     padding: '0 4px'
@@ -511,12 +518,12 @@ export default function AiAssistantWidget() {
                   background: 'rgba(30, 41, 59, 0.85)',
                   border: '1px solid rgba(255, 255, 255, 0.08)',
                   borderRadius: '12px',
-                  padding: '0.75rem 1rem',
+                  padding: `${(0.75 * fontScale).toFixed(2)}rem ${(1 * fontScale).toFixed(2)}rem`,
                   display: 'flex',
                   alignItems: 'center',
                   gap: '8px',
                   color: '#c4b5fd',
-                  fontSize: '0.82rem'
+                  fontSize: `${(0.82 * fontScale).toFixed(2)}rem`
                 }}
               >
                 <span>⏳ جاري جلب وتحليل البيانات من السيرفر...</span>
@@ -528,7 +535,7 @@ export default function AiAssistantWidget() {
           {/* Input Bar */}
           <div
             style={{
-              padding: '0.75rem 1rem',
+              padding: `${(0.75 * fontScale).toFixed(2)}rem ${(1 * fontScale).toFixed(2)}rem`,
               background: 'rgba(0, 0, 0, 0.4)',
               borderTop: '1px solid rgba(255, 255, 255, 0.1)',
               display: 'flex',
@@ -549,12 +556,12 @@ export default function AiAssistantWidget() {
               placeholder="اسأل عن مبيعات، طلب، زبون، أو مخزن..."
               style={{
                 flex: 1,
-                padding: '0.65rem 0.85rem',
+                padding: `${(0.65 * fontScale).toFixed(2)}rem ${(0.85 * fontScale).toFixed(2)}rem`,
                 background: 'rgba(15, 23, 42, 0.85)',
                 border: '1px solid rgba(139, 92, 246, 0.3)',
                 borderRadius: '8px',
                 color: '#fff',
-                fontSize: '0.88rem',
+                fontSize: `${(0.88 * fontScale).toFixed(2)}rem`,
                 outline: 'none'
               }}
             />
@@ -563,7 +570,7 @@ export default function AiAssistantWidget() {
               disabled={isLoading || !inputText.trim()}
               onClick={() => handleSend()}
               style={{
-                padding: '0.65rem 1.1rem',
+                padding: `${(0.65 * fontScale).toFixed(2)}rem ${(1.1 * fontScale).toFixed(2)}rem`,
                 background: (!inputText.trim() || isLoading) 
                   ? '#334155' 
                   : 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)',
@@ -572,7 +579,7 @@ export default function AiAssistantWidget() {
                 borderRadius: '8px',
                 fontWeight: 'bold',
                 cursor: (!inputText.trim() || isLoading) ? 'not-allowed' : 'pointer',
-                fontSize: '0.9rem',
+                fontSize: `${(0.9 * fontScale).toFixed(2)}rem`,
                 whiteSpace: 'nowrap'
               }}
             >
