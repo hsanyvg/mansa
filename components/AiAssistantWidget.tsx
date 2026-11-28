@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { auth } from '../lib/firebase';
 
 interface Message {
@@ -9,6 +9,11 @@ interface Message {
   text: string;
   timestamp: string;
 }
+
+const DEFAULT_WIDTH = 390;
+const DEFAULT_HEIGHT = 550;
+const MIN_WIDTH = 340;
+const MIN_HEIGHT = 380;
 
 export default function AiAssistantWidget() {
   const [isOpen, setIsOpen] = useState(false);
@@ -24,11 +29,140 @@ export default function AiAssistantWidget() {
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  // Resizing state
+  const [size, setSize] = useState<{ width: number; height: number }>({
+    width: DEFAULT_WIDTH,
+    height: DEFAULT_HEIGHT
+  });
+  const [isResizing, setIsResizing] = useState(false);
+
+  const resizeDataRef = useRef<{
+    active: boolean;
+    direction: 'top' | 'right' | 'top-right' | null;
+    startX: number;
+    startY: number;
+    startWidth: number;
+    startHeight: number;
+  }>({
+    active: false,
+    direction: null,
+    startX: 0,
+    startY: 0,
+    startWidth: DEFAULT_WIDTH,
+    startHeight: DEFAULT_HEIGHT
+  });
+
+  // Load saved dimensions from localStorage on mount
+  useEffect(() => {
+    try {
+      const savedW = localStorage.getItem('mansa_ai_chat_width');
+      const savedH = localStorage.getItem('mansa_ai_chat_height');
+      if (savedW && savedH) {
+        const parsedW = parseInt(savedW, 10);
+        const parsedH = parseInt(savedH, 10);
+        const maxW = Math.min(950, window.innerWidth - 40);
+        const maxH = Math.min(900, window.innerHeight - 100);
+
+        if (!isNaN(parsedW) && !isNaN(parsedH)) {
+          setSize({
+            width: Math.max(MIN_WIDTH, Math.min(maxW, parsedW)),
+            height: Math.max(MIN_HEIGHT, Math.min(maxH, parsedH))
+          });
+        }
+      }
+    } catch (e) {
+      console.warn('LocalStorage error:', e);
+    }
+  }, []);
+
+  // Auto-scroll messages
   useEffect(() => {
     if (isOpen) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, isOpen]);
+
+  // Handle Resize Mouse Events
+  const startResize = (e: React.MouseEvent, direction: 'top' | 'right' | 'top-right') => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    resizeDataRef.current = {
+      active: true,
+      direction,
+      startX: e.clientX,
+      startY: e.clientY,
+      startWidth: size.width,
+      startHeight: size.height
+    };
+    setIsResizing(true);
+  };
+
+  const handleMouseMove = useCallback((e: MouseEvent) => {
+    if (!resizeDataRef.current.active) return;
+
+    const { direction, startX, startY, startWidth, startHeight } = resizeDataRef.current;
+    const maxW = Math.min(960, window.innerWidth - 40);
+    const maxH = Math.min(900, window.innerHeight - 100);
+
+    let newWidth = startWidth;
+    let newHeight = startHeight;
+
+    // Moving mouse UP (startY - clientY > 0) expands height
+    if (direction === 'top' || direction === 'top-right') {
+      const deltaY = startY - e.clientY;
+      newHeight = Math.max(MIN_HEIGHT, Math.min(maxH, startHeight + deltaY));
+    }
+
+    // Moving mouse RIGHT (clientX - startX > 0) expands width
+    if (direction === 'right' || direction === 'top-right') {
+      const deltaX = e.clientX - startX;
+      newWidth = Math.max(MIN_WIDTH, Math.min(maxW, startWidth + deltaX));
+    }
+
+    setSize({ width: newWidth, height: newHeight });
+  }, []);
+
+  const handleMouseUp = useCallback(() => {
+    if (resizeDataRef.current.active) {
+      resizeDataRef.current.active = false;
+      setIsResizing(false);
+
+      // Save to localStorage
+      setSize(currentSize => {
+        try {
+          localStorage.setItem('mansa_ai_chat_width', currentSize.width.toString());
+          localStorage.setItem('mansa_ai_chat_height', currentSize.height.toString());
+        } catch (e) {
+          console.warn('Failed to save chat size:', e);
+        }
+        return currentSize;
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isResizing) {
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp);
+    } else {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    }
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isResizing, handleMouseMove, handleMouseUp]);
+
+  // Reset to default size
+  const resetSize = () => {
+    setSize({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
+    try {
+      localStorage.setItem('mansa_ai_chat_width', DEFAULT_WIDTH.toString());
+      localStorage.setItem('mansa_ai_chat_height', DEFAULT_HEIGHT.toString());
+    } catch (e) {}
+  };
 
   const handleSend = async (textToSend?: string) => {
     const text = (textToSend || inputText).trim();
@@ -83,7 +217,7 @@ export default function AiAssistantWidget() {
 
   const quickPrompts = [
     '📊 شكد مبيعاتنا ونسبة الاستلام؟',
-    '🔍 وين صار طلب مصعب حقي؟',
+    '🔍 وين صار طلب مصعب؟',
     '📦 يا مواد قربت تخلص من المخزن؟',
     '⚠️ كم طلب راجع عدنا؟'
   ];
@@ -133,28 +267,89 @@ export default function AiAssistantWidget() {
             position: 'fixed',
             bottom: '85px',
             left: '24px',
-            width: '380px',
-            maxWidth: 'calc(100vw - 48px)',
-            height: '540px',
-            maxHeight: 'calc(100vh - 120px)',
-            background: 'rgba(15, 23, 42, 0.95)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid rgba(139, 92, 246, 0.35)',
+            width: `${size.width}px`,
+            maxWidth: 'calc(100vw - 32px)',
+            height: `${size.height}px`,
+            maxHeight: 'calc(100vh - 100px)',
+            background: 'rgba(15, 23, 42, 0.96)',
+            backdropFilter: 'blur(20px)',
+            border: '1px solid rgba(139, 92, 246, 0.4)',
             borderRadius: '16px',
-            boxShadow: '0 20px 40px rgba(0, 0, 0, 0.6), 0 0 25px rgba(139, 92, 246, 0.2)',
+            boxShadow: '0 25px 50px rgba(0, 0, 0, 0.65), 0 0 30px rgba(139, 92, 246, 0.25)',
             zIndex: 9999,
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
             direction: 'rtl',
-            animation: 'slideUpChat 0.25s ease-out'
+            userSelect: isResizing ? 'none' : 'auto',
+            transition: isResizing ? 'none' : 'box-shadow 0.2s ease',
+            animation: isResizing ? 'none' : 'slideUpChat 0.25s ease-out'
           }}
         >
+          {/* ================= RESIZE HANDLERS (مرتبة ونظيفة) ================= */}
+          {/* 1. Top Border Resize Strip */}
+          <div
+            onMouseDown={(e) => startResize(e, 'top')}
+            title="اسحب لتعديل الارتفاع"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: '25px',
+              height: '7px',
+              cursor: 'ns-resize',
+              zIndex: 1000
+            }}
+          />
+
+          {/* 2. Right Border Resize Strip */}
+          <div
+            onMouseDown={(e) => startResize(e, 'right')}
+            title="اسحب لتعديل العرض"
+            style={{
+              position: 'absolute',
+              top: '25px',
+              right: 0,
+              bottom: 0,
+              width: '7px',
+              cursor: 'ew-resize',
+              zIndex: 1000
+            }}
+          />
+
+          {/* 3. Top-Right Corner Handle (Clean & Aesthetic Corner Icon) */}
+          <div
+            onMouseDown={(e) => startResize(e, 'top-right')}
+            title="اسحب لتكبير وتصغير حجم النافذة بحرية"
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              width: '24px',
+              height: '24px',
+              cursor: 'nesw-resize',
+              zIndex: 1001,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'radial-gradient(circle at top right, rgba(168, 85, 247, 0.4) 0%, transparent 70%)',
+              borderTopRightRadius: '16px',
+              opacity: 0.8,
+              transition: 'opacity 0.2s'
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.opacity = '1')}
+            onMouseLeave={(e) => (e.currentTarget.style.opacity = '0.8')}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path d="M10 2L2 10M10 6L6 10M10 10L10 10" stroke="#c084fc" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </div>
+
           {/* Header */}
           <div
             style={{
-              padding: '1rem 1.25rem',
-              background: 'linear-gradient(90deg, rgba(99, 102, 241, 0.2) 0%, rgba(217, 70, 239, 0.2) 100%)',
+              padding: '0.85rem 1.25rem',
+              background: 'linear-gradient(90deg, rgba(99, 102, 241, 0.22) 0%, rgba(217, 70, 239, 0.22) 100%)',
               borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
               display: 'flex',
               justifyContent: 'space-between',
@@ -173,25 +368,52 @@ export default function AiAssistantWidget() {
                 </span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              style={{
-                background: 'rgba(255, 255, 255, 0.08)',
-                border: 'none',
-                color: '#94a3b8',
-                width: '28px',
-                height: '28px',
-                borderRadius: '50%',
-                cursor: 'pointer',
-                fontSize: '1rem',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}
-            >
-              ✕
-            </button>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              {/* Reset Size Button */}
+              {(size.width !== DEFAULT_WIDTH || size.height !== DEFAULT_HEIGHT) && (
+                <button
+                  type="button"
+                  onClick={resetSize}
+                  title="استعادة الحجم الافتراضي"
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.08)',
+                    border: 'none',
+                    color: '#c4b5fd',
+                    padding: '2px 8px',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    fontSize: '0.72rem',
+                    fontWeight: 'bold'
+                  }}
+                >
+                  استعادة الحجم
+                </button>
+              )}
+
+              {/* Close Button */}
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                title="إغلاق الشات"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  border: 'none',
+                  color: '#94a3b8',
+                  width: '28px',
+                  height: '28px',
+                  borderRadius: '50%',
+                  cursor: 'pointer',
+                  fontSize: '1rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'background 0.2s'
+                }}
+              >
+                ✕
+              </button>
+            </div>
           </div>
 
           {/* Quick Prompts Bar */}
@@ -244,7 +466,7 @@ export default function AiAssistantWidget() {
                 key={m.id}
                 style={{
                   alignSelf: m.sender === 'user' ? 'flex-start' : 'flex-end',
-                  maxWidth: '85%',
+                  maxWidth: '88%',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '2px'
@@ -255,7 +477,7 @@ export default function AiAssistantWidget() {
                     padding: '0.75rem 1rem',
                     borderRadius: '12px',
                     fontSize: '0.88rem',
-                    lineHeight: '1.55',
+                    lineHeight: '1.6',
                     whiteSpace: 'pre-line',
                     background: m.sender === 'user' 
                       ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' 
@@ -350,7 +572,8 @@ export default function AiAssistantWidget() {
                 borderRadius: '8px',
                 fontWeight: 'bold',
                 cursor: (!inputText.trim() || isLoading) ? 'not-allowed' : 'pointer',
-                fontSize: '0.9rem'
+                fontSize: '0.9rem',
+                whiteSpace: 'nowrap'
               }}
             >
               إرسال 🚀
