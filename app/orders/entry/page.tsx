@@ -1175,10 +1175,10 @@ export default function OrderEntryPage() {
   return (
     <div className={styles.container}>
       
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', background: 'rgba(15, 23, 42, 0.8)', padding: '1rem 1.5rem', borderRadius: '12px', border: '1px solid rgba(255, 255, 255, 0.1)', flexWrap: 'wrap', gap: '1rem', boxShadow: '0 4px 20px rgba(0,0,0,0.3)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', background: 'var(--surface)', padding: '1.1rem 1.5rem', borderRadius: '16px', border: '1.5px solid var(--border)', flexWrap: 'wrap', gap: '1rem', boxShadow: '0 4px 20px -2px rgba(139, 92, 246, 0.08)' }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.4rem', color: '#fff', fontWeight: 'bold' }}>✍️ إدخال الطلبات والمبيعات</h1>
-          <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#94a3b8' }}>اختر بين الإدخال الفردي المفصل للزبائن، أو تسجيل المبيعات الواصلة السريعة دفعة واحدة</p>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', color: 'var(--text-main)', fontWeight: '800' }}>✍️ إدخال الطلبات والمبيعات</h1>
+          <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>اختر بين الإدخال الفردي المفصل للزبائن، أو تسجيل المبيعات الواصلة السريعة دفعة واحدة</p>
         </div>
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
           <button 
@@ -1198,8 +1198,8 @@ export default function OrderEntryPage() {
               display: 'flex', 
               alignItems: 'center', 
               gap: '8px', 
-              boxShadow: '0 4px 15px rgba(139, 92, 246, 0.4)', 
-              fontSize: '0.95rem' 
+              boxShadow: '0 4px 15px rgba(139, 92, 246, 0.35)', 
+              fontSize: '0.92rem' 
             }}
           >
             <span style={{ fontSize: '1.15rem' }}>✨</span>
@@ -1208,14 +1208,40 @@ export default function OrderEntryPage() {
           <button 
             type="button"
             onClick={() => setShowQuickSaleModal(true)}
-            style={{ padding: '0.7rem 1.25rem', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#fff', fontWeight: 'bold', border: 'none', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 15px rgba(245, 158, 11, 0.35)', fontSize: '0.95rem' }}
+            style={{ 
+              padding: '0.7rem 1.25rem', 
+              background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', 
+              color: '#fff', 
+              fontWeight: 'bold', 
+              border: 'none', 
+              borderRadius: '8px', 
+              cursor: 'pointer', 
+              display: 'flex', 
+              alignItems: 'center', 
+              gap: '8px', 
+              boxShadow: '0 4px 15px rgba(245, 158, 11, 0.25)', 
+              fontSize: '0.92rem' 
+            }}
           >
             <span>⚡ مبيعات واصلة سريعة (بدون أسماء)</span>
           </button>
           <button 
             type="button"
             onClick={() => setShowExcelModal(true)}
-            style={{ padding: '0.7rem 1.1rem', background: 'rgba(255, 255, 255, 0.08)', color: '#cbd5e1', fontWeight: 'bold', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}
+            style={{ 
+              padding: '0.7rem 1.1rem', 
+              background: 'var(--surface)', 
+              color: 'var(--text-main)', 
+              fontWeight: 'bold', 
+              border: '1.5px solid var(--border)', 
+              borderRadius: '8px', 
+              cursor: 'pointer', 
+              display: 'flex', 
+              alignItems: 'center', 
+              gap: '6px', 
+              fontSize: '0.9rem',
+              boxShadow: '0 2px 6px rgba(0,0,0,0.03)'
+            }}
           >
             <span>📥 استيراد Excel</span>
           </button>
@@ -1228,18 +1254,18 @@ export default function OrderEntryPage() {
           <form onSubmit={handleSubmit}>
           
           {/* Compact Integrated Date Banner */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', marginBottom: '1rem', background: 'rgba(30, 41, 59, 0.6)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.08)', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', marginBottom: '1.25rem', background: 'rgba(139, 92, 246, 0.04)', padding: '0.75rem 1rem', borderRadius: '10px', border: '1px solid rgba(139, 92, 246, 0.15)', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <span style={{ color: '#94a3b8', fontSize: '0.85rem', fontWeight: 'bold' }}>📅 تاريخ تسجيل الطلب (لإحصائيات الأيام السابقة):</span>
+              <span style={{ color: 'var(--text-main)', fontSize: '0.85rem', fontWeight: 'bold' }}>📅 تاريخ تسجيل الطلب (لإحصائيات الأيام السابقة):</span>
               <input 
                 type="date"
                 className={styles.input}
                 value={customDate}
                 onChange={(e) => setCustomDate(e.target.value)}
-                style={{ width: 'auto', padding: '0.35rem 0.7rem', borderColor: customDate === new Date().toISOString().split('T')[0] ? 'rgba(255,255,255,0.15)' : '#10b981', background: 'rgba(0,0,0,0.4)', color: customDate === new Date().toISOString().split('T')[0] ? '#fff' : '#10b981', fontWeight: 'bold', borderRadius: '6px', fontSize: '0.85rem' }}
+                style={{ width: 'auto', padding: '0.4rem 0.75rem', borderColor: customDate === new Date().toISOString().split('T')[0] ? 'var(--border)' : '#10b981', background: 'var(--surface)', color: customDate === new Date().toISOString().split('T')[0] ? 'var(--text-main)' : '#059669', fontWeight: 'bold', borderRadius: '6px', fontSize: '0.85rem' }}
               />
               {customDate !== new Date().toISOString().split('T')[0] && (
-                <span style={{ color: '#fbbf24', fontSize: '0.8rem', background: 'rgba(251, 191, 36, 0.15)', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold' }}>
+                <span style={{ color: '#d97706', fontSize: '0.8rem', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.25)', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold' }}>
                   ⚠️ أثر رجعي ({customDate})
                 </span>
               )}
@@ -1248,16 +1274,16 @@ export default function OrderEntryPage() {
               <button 
                 type="button"
                 onClick={() => setCustomDate(new Date().toISOString().split('T')[0])}
-                style={{ padding: '0.35rem 0.75rem', background: '#10b981', color: '#000', fontWeight: 'bold', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem' }}
+                style={{ padding: '0.35rem 0.85rem', background: 'rgba(16, 185, 129, 0.15)', color: '#059669', border: '1px solid rgba(16, 185, 129, 0.3)', fontWeight: 'bold', borderRadius: '6px', cursor: 'pointer', fontSize: '0.82rem' }}
               >
                 تاريخ اليوم 🟢
               </button>
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', background: 'rgba(139, 92, 246, 0.05)', padding: '1rem', borderRadius: '8px', border: '1px solid rgba(139, 92, 246, 0.2)' }}>
+          <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.25rem', background: 'rgba(139, 92, 246, 0.03)', padding: '0.9rem 1rem', borderRadius: '10px', border: '1px solid rgba(139, 92, 246, 0.12)' }}>
             <div className={styles.formGroup} style={{ flex: 1, marginBottom: 0 }}>
-              <label className={styles.label} style={{ color: '#c4b5fd' }}>مُدخل الطلب (عنده النظام) *</label>
+              <label className={styles.label} style={{ color: '#7c3aed', fontWeight: '700' }}>مُدخل الطلب (عنده النظام) *</label>
               <select 
                 className={styles.input}
                 value={selectedEmployeeId}
@@ -1275,7 +1301,7 @@ export default function OrderEntryPage() {
             </div>
             
             <div className={styles.formGroup} style={{ flex: 1, marginBottom: 0 }}>
-              <label className={styles.label} style={{ color: '#60a5fa' }}>موظف الحجز (منزل الطلب) *</label>
+              <label className={styles.label} style={{ color: '#2563eb', fontWeight: '700' }}>موظف الحجز (منزل الطلب) *</label>
               <select 
                 className={styles.input}
                 value={selectedBookingEmployeeId}
@@ -1294,16 +1320,26 @@ export default function OrderEntryPage() {
           </div>
 
           {/* إدخال طلبات بالذكاء */}
-          <div className={styles.formGroup} style={{ background: 'rgba(139, 92, 246, 0.08)', padding: '0.85rem 1rem', borderRadius: '8px', border: '1px solid rgba(139, 92, 246, 0.35)', marginBottom: '1.5rem', alignItems: 'flex-start' }}>
-            <label className={styles.label} style={{ color: '#c4b5fd', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontSize: '0.95rem', fontWeight: 'bold' }}>🤖 إدخال طلبات بالذكاء</span>
-              <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 'normal' }}>(الصق محادثة الزبون)</span>
+          <div className={styles.formGroup} style={{ background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.06) 0%, rgba(99, 102, 241, 0.06) 100%)', padding: '0.9rem 1.1rem', borderRadius: '12px', border: '1.5px solid rgba(139, 92, 246, 0.25)', marginBottom: '1.5rem', alignItems: 'flex-start' }}>
+            <label className={styles.label} style={{ color: '#7c3aed', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+              <span style={{ fontSize: '0.95rem', fontWeight: '800', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <span>🤖</span> إدخال بالذكاء
+              </span>
+              <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 'normal' }}>(الصق محادثة الزبون)</span>
             </label>
             <div style={{ flex: 1, display: 'flex', gap: '10px', alignItems: 'center' }}>
               <textarea 
                 rows={2}
                 className={styles.textarea}
-                style={{ minHeight: '55px', marginBottom: 0, background: 'rgba(15, 23, 42, 0.9)', border: '1px solid rgba(139, 92, 246, 0.3)', color: '#fff', fontSize: '0.9rem' }}
+                style={{ 
+                  minHeight: '55px', 
+                  marginBottom: 0, 
+                  background: 'var(--surface)', 
+                  border: '1.5px solid rgba(139, 92, 246, 0.3)', 
+                  color: 'var(--text-main)', 
+                  fontSize: '0.9rem',
+                  borderRadius: '8px'
+                }}
                 placeholder="الصق نص محادثة الزبون من الواتساب هنا، واضغط Enter أو زر الاستخراج لتعبئة الحقول أدناه تلقائياً..."
                 value={inlineAiText}
                 onChange={(e) => setInlineAiText(e.target.value)}
@@ -1320,19 +1356,20 @@ export default function OrderEntryPage() {
                 onClick={handleInlineAiExtract}
                 style={{
                   padding: '0.75rem 1.25rem',
-                  background: (!inlineAiText.trim() || isAiLoading) ? '#334155' : 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #d946ef 100%)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '6px',
+                  background: (!inlineAiText.trim() || isAiLoading) ? 'var(--surface-hover)' : 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #7c3aed 100%)',
+                  color: (!inlineAiText.trim() || isAiLoading) ? 'var(--text-muted)' : '#ffffff',
+                  border: (!inlineAiText.trim() || isAiLoading) ? '1px solid var(--border)' : 'none',
+                  borderRadius: '8px',
                   fontWeight: 'bold',
                   fontSize: '0.9rem',
                   cursor: (!inlineAiText.trim() || isAiLoading) ? 'not-allowed' : 'pointer',
-                  boxShadow: inlineAiText.trim() ? '0 4px 15px rgba(139, 92, 246, 0.4)' : 'none',
+                  boxShadow: inlineAiText.trim() ? '0 4px 15px rgba(139, 92, 246, 0.35)' : 'none',
                   whiteSpace: 'nowrap',
                   height: '55px',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px'
+                  gap: '6px',
+                  transition: 'all 0.2s'
                 }}
               >
                 {isAiLoading ? '⏳ جاري الاستخراج...' : '⚡ استخراج وتعبئة'}
@@ -1484,13 +1521,13 @@ export default function OrderEntryPage() {
           {/* Editable Total Amount */}
           <div className={styles.formGroup}>
             <label className={styles.label}>المبلغ الكلي (دينار)</label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--surface-hover)', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}>
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', background: 'rgba(16, 185, 129, 0.05)', borderRadius: '10px', border: '1.5px solid rgba(16, 185, 129, 0.25)', overflow: 'hidden' }}>
               <input 
                 type="text" 
                 inputMode="numeric"
                 dir="ltr"
                 className={styles.input} 
-                style={{ border: 'none', background: 'transparent', flex: 1, color: '#10b981', fontWeight: 'bold', fontSize: '1.1rem', textAlign: 'right', fontFamily: 'system-ui, sans-serif' }}
+                style={{ border: 'none', background: 'transparent', flex: 1, color: '#059669', fontWeight: '800', fontSize: '1.15rem', textAlign: 'right', fontFamily: 'system-ui, sans-serif', padding: '0.75rem 1rem' }}
                 value={manualTotal !== '' ? new Intl.NumberFormat('en-US').format(Number(manualTotal)) : new Intl.NumberFormat('en-US').format(calculatedTotal)}
                 onChange={(e) => {
                   const val = e.target.value.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString());
@@ -1499,7 +1536,7 @@ export default function OrderEntryPage() {
                 }}
                 placeholder="تلقائي..."
               />
-              <span style={{ color: '#10b981', fontWeight: 'bold', padding: '0 1rem' }}>د.ع</span>
+              <span style={{ color: '#059669', fontWeight: '800', padding: '0 1.25rem', fontSize: '0.95rem', background: 'rgba(16, 185, 129, 0.1)', height: '100%', display: 'flex', alignItems: 'center' }}>د.ع</span>
             </div>
           </div>
 

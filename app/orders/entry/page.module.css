@@ -39,9 +39,9 @@
 /* ============== RIGHT COLUMN: FORM ============== */
 .formSection {
   background-color: var(--surface);
-  border: 1px solid var(--border);
+  border: 1.5px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+  box-shadow: 0 10px 30px -5px rgba(139, 92, 246, 0.08), 0 4px 12px -2px rgba(0, 0, 0, 0.04);
   padding: 2rem;
   display: flex;
   flex-direction: column;
@@ -415,29 +415,31 @@
 }
 
 .submitBtn {
-  background-color: var(--primary);
+  background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%);
   color: #ffffff;
   border: none;
-  padding: 0.75rem 2.5rem;
-  border-radius: var(--radius-sm);
-  font-weight: bold;
-  font-size: 1.1rem;
+  padding: 0.8rem 2.5rem;
+  border-radius: var(--radius-md);
+  font-weight: 800;
+  font-size: 1.05rem;
   cursor: pointer;
-  transition: opacity 0.2s, background-color 0.2s;
+  box-shadow: 0 4px 15px rgba(139, 92, 246, 0.35);
+  transition: all 0.2s;
 }
 
 .submitBtn:hover {
-  background-color: #2563eb;
-  opacity: 0.9;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(139, 92, 246, 0.45);
+  opacity: 0.95;
 }
 
 .secondaryBtn {
-  background-color: var(--surface-hover);
+  background-color: var(--surface);
   color: var(--text-main);
-  border: 1px solid var(--border);
-  padding: 0.75rem 1.5rem;
-  border-radius: var(--radius-sm);
-  font-weight: bold;
+  border: 1.5px solid var(--border);
+  padding: 0.8rem 1.75rem;
+  border-radius: var(--radius-md);
+  font-weight: 700;
   font-size: 1rem;
   cursor: pointer;
   transition: all 0.2s;
@@ -448,56 +450,83 @@
 }
 
 .secondaryBtn:hover {
-  background-color: var(--border);
-  color: white;
+  background-color: var(--surface-hover);
+  border-color: rgba(139, 92, 246, 0.3);
+  color: var(--text-main);
+}
+
+.replaceBtn {
+  background: rgba(139, 92, 246, 0.1);
+  color: #7c3aed;
+  border: 1px solid rgba(139, 92, 246, 0.25);
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.replaceBtn:hover {
+  background: rgba(139, 92, 246, 0.2);
+  border-color: #8b5cf6;
 }
 
 /* ============== LEFT COLUMN: CART ============== */
 .cartSection {
-  background-color: var(--background); /* dark grey/black area */
-  border: 2px solid #10B981; /* Green border matching the user's image */
-  border-radius: 4px;
+  background-color: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 10px 30px -5px rgba(139, 92, 246, 0.08), 0 4px 12px -2px rgba(0, 0, 0, 0.04);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   height: 100%;
+  transition: all 0.3s ease;
 }
 
 .cartHeaderContainer {
   display: flex;
   justify-content: center;
-  padding-top: 1rem;
+  padding-top: 1.25rem;
+  padding-bottom: 0.25rem;
 }
 
 .cartTitleBg {
-  background-color: #10B981;
-  color: #111;
+  background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+  color: #ffffff;
   padding: 0.5rem 3rem;
-  font-weight: bold;
-  font-size: 1.25rem;
-  border-radius: 4px;
+  font-weight: 800;
+  font-size: 1.15rem;
+  border-radius: 30px;
+  box-shadow: 0 4px 15px rgba(139, 92, 246, 0.3);
+  letter-spacing: 0.5px;
 }
 
 .productSearchContainer {
-  padding: 1.5rem;
+  padding: 1.25rem 1.5rem;
   position: relative;
 }
 
 .productSearchInput {
   width: 100%;
-  padding: 1rem 1rem 1rem 3rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background-color: var(--surface);
+  padding: 0.85rem 1rem 0.85rem 3rem;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--background);
   color: var(--text-main);
-  font-size: 1.1rem;
+  font-size: 1rem;
   outline: none;
-  transition: border-color 0.2s;
+  transition: all 0.2s;
 }
 
 .productSearchInput:focus {
-  border-color: #10B981;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+  border-color: #8b5cf6;
+  background-color: var(--surface);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.15);
 }
 
 .searchIcon {
@@ -521,22 +550,23 @@
 }
 
 .cartTable th {
-  background-color: #10B981; /* Green table headers to match user's theme in the picture */
-  color: #111;
-  padding: 0.5rem;
+  background: rgba(139, 92, 246, 0.08);
+  color: #7c3aed;
+  padding: 0.65rem 0.5rem;
   text-align: center;
-  font-weight: bold;
-  font-size: 0.95rem;
+  font-weight: 800;
+  font-size: 0.92rem;
+  border-bottom: 1px solid rgba(139, 92, 246, 0.15);
 }
 
 .cartTable th:first-child {
-  border-top-right-radius: 4px;
-  border-bottom-right-radius: 4px;
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
 }
 
 .cartTable th:last-child {
-  border-top-left-radius: 4px;
-  border-bottom-left-radius: 4px;
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
 }
 
 .cartTable td {
