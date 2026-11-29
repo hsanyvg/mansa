@@ -524,7 +524,7 @@ export default function OrderEntryPage() {
 
       setAiExtractedData({
         ...resJson.data,
-        customerName: systemUserName, // يعتمد على اسم اللي فاتح النظام
+        customerName: resJson.data?.customerName || '',
         governorate: matchedGov
       });
       setAiSource(resJson.source || 'google_gemini_ai');
@@ -608,7 +608,7 @@ export default function OrderEntryPage() {
       // 3. Update form fields
       setFormData(prev => ({
         ...prev,
-        customerName: systemUserName,
+        customerName: resJson.data?.customerName || prev.customerName,
         customerPhone: resJson.data?.customerPhone || prev.customerPhone,
         customerPhone2: resJson.data?.customerPhone2 || prev.customerPhone2,
         governorate: matchedGov || prev.governorate,
@@ -2185,7 +2185,7 @@ export default function OrderEntryPage() {
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem', fontSize: '0.88rem' }}>
                     <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                      <label style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem', marginBottom: '4px' }}>👤 اسم الزبون (المسؤول/المدخل):</label>
+                      <label style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem', marginBottom: '4px' }}>👤 اسم الزبون:</label>
                       <input
                         type="text"
                         value={aiExtractedData.customerName || ''}
