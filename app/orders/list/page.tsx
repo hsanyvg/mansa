@@ -6483,28 +6483,28 @@ export default function OrdersListPage() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255, 252, 0, 0.15)', paddingBottom: '0.4rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                       <span style={{ fontSize: '1.2rem' }}>👻</span>
-                      <span style={{ fontWeight: 'bold', color: '#facc15', fontSize: '0.95rem' }}>بيانات إعلان سناب شات (تتبع الإدارة)</span>
+                      <span style={{ fontWeight: 'bold', color: '#b45309', fontSize: '0.95rem' }}>بيانات إعلان سناب شات (تتبع الإدارة)</span>
                     </div>
-                    <span style={{ fontSize: '0.75rem', color: '#94a3b8', backgroundColor: 'rgba(148, 163, 184, 0.1)', padding: '2px 8px', borderRadius: '4px' }}>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', backgroundColor: 'rgba(148, 163, 184, 0.14)', padding: '2px 8px', borderRadius: '4px' }}>
                       🔒 داخلي فقط (لا يُطبع في بوليصة الشحن)
                     </span>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem', marginTop: '0.2rem' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                       <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>📢 الحملة الإعلانية:</span>
-                      <span style={{ fontSize: '0.92rem', color: '#fff', fontWeight: 'bold' }}>
+                      <span style={{ fontSize: '0.92rem', color: 'var(--text-main)', fontWeight: 'bold' }}>
                         {selectedOrder.campaignName || 'حملة العبايات'}
                       </span>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                       <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>🎬 اسم الإعلان:</span>
-                      <span style={{ fontSize: '0.92rem', color: '#38bdf8', fontWeight: 'bold' }}>
+                      <span style={{ fontSize: '0.92rem', color: '#0284c7', fontWeight: 'bold' }}>
                         {selectedOrder.adName || 'إعلان سناب شات'}
                       </span>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                       <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>🆔 مُعرّف الإعلان (Ad ID):</span>
-                      <span style={{ fontSize: '0.92rem', color: '#a78bfa', fontFamily: 'monospace', fontWeight: 'bold' }}>
+                      <span style={{ fontSize: '0.92rem', color: 'var(--primary)', fontFamily: 'monospace', fontWeight: 'bold' }}>
                         {selectedOrder.adId || '---'}
                       </span>
                     </div>
@@ -7105,7 +7105,7 @@ export default function OrdersListPage() {
         <div className={styles.modalOverlay} onClick={() => setShowCompanyModal(false)}>
           <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h2>اختيار شركة الشحن</h2>
+              <h2>🚚 اختيار شركة الشحن</h2>
               <button
                 className={styles.closeButton}
                 onClick={() => setShowCompanyModal(false)}
@@ -7115,7 +7115,7 @@ export default function OrdersListPage() {
             </div>
 
             <div className={styles.modalBody}>
-              <div className={styles.companyList}>
+              <div className={styles.companyList} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 {shippingCompanies.length === 0 ? (
                   <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
                     لم تقم بإضافة أي شركة شحن في الإعدادات. يرجى إضافتها من "إدارة شركات الشحن".
@@ -7128,29 +7128,49 @@ export default function OrdersListPage() {
                       onClick={() => handleCompanySelection(company)}
                       disabled={isSendingToDelivery}
                       style={{
-                        background: 'transparent', border: '1px solid rgba(255,255,255,0.1)',
+                        background: 'var(--background)',
+                        border: company.apiIntegration ? '1.5px solid rgba(16, 185, 129, 0.4)' : '1.5px solid var(--border)',
                         cursor: isSendingToDelivery ? 'not-allowed' : 'pointer',
-                        width: '100%', textAlign: 'right', display: 'flex',
-                        justifyContent: 'space-between', alignItems: 'center',
-                        opacity: isSendingToDelivery ? 0.5 : 1, padding: '1rem', borderRadius: '12px',
-                        fontFamily: 'inherit', marginBottom: '1rem'
+                        width: '100%',
+                        textAlign: 'right',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        opacity: isSendingToDelivery ? 0.65 : 1,
+                        padding: '0.9rem 1.1rem',
+                        borderRadius: '12px',
+                        fontFamily: 'inherit',
+                        transition: 'all 0.2s ease'
                       }}
                     >
-                      <div className={styles.companyInfo} style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div className={styles.companyIcon} style={{ fontSize: '1.8rem' }}>
+                      <div className={styles.companyInfo} style={{ display: 'flex', alignItems: 'center', gap: '0.9rem' }}>
+                        <div
+                          className={styles.companyIcon}
+                          style={{
+                            fontSize: '1.45rem',
+                            width: '44px',
+                            height: '44px',
+                            borderRadius: '12px',
+                            background: company.apiIntegration ? 'rgba(16, 185, 129, 0.14)' : 'rgba(139, 92, 246, 0.12)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0
+                          }}
+                        >
                           {company.apiIntegration ? '⚡' : '🚚'}
                         </div>
-                        <div className={styles.companyDetails} style={{ display: 'flex', flexDirection: 'column' }}>
-                          <span className={styles.companyName} style={{ fontWeight: 'bold', fontSize: '1.1rem', color: '#fff' }}>{company.name}</span>
-                          <span className={styles.companyDesc} style={{ fontSize: '0.85rem', color: company.apiIntegration ? '#10b981' : '#94a3b8' }}>
+                        <div className={styles.companyDetails} style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                          <span className={styles.companyName} style={{ fontWeight: 800, fontSize: '1.08rem', color: 'var(--text-main)' }}>{company.name}</span>
+                          <span className={styles.companyDesc} style={{ fontSize: '0.84rem', fontWeight: company.apiIntegration ? 700 : 500, color: company.apiIntegration ? '#059669' : 'var(--text-muted)' }}>
                             {company.apiIntegration ? `إرسال تلقائي عبر API (${company.apiIntegration})` : 'بدون ربط API (ترحيل في النظام فقط)'}
                           </span>
                         </div>
                       </div>
                       {isSendingToDelivery ? (
-                        <div style={{ width: '20px', height: '20px', border: '2px solid #10b981', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }}></div>
+                        <div style={{ width: '20px', height: '20px', border: '2.5px solid #059669', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }}></div>
                       ) : (
-                        <div className={styles.routeIcon} style={{ color: '#fff' }}>➔</div>
+                        <div className={styles.routeIcon} style={{ color: 'var(--primary)', fontWeight: 800, fontSize: '1.1rem' }}>←</div>
                       )}
                     </button>
                   ))
