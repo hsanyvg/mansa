@@ -568,20 +568,22 @@ export default function OrderEntryPage() {
       }) || aiExtractedData.governorate;
     }
 
-    // 2. Update form data
+    // 2. Update form data (replace cleanly so old order notes/fields never leak into the new order)
     setFormData(prev => ({
       ...prev,
-      customerName: aiExtractedData.customerName || prev.customerName,
-      customerPhone: aiExtractedData.customerPhone || prev.customerPhone,
-      customerPhone2: aiExtractedData.customerPhone2 || prev.customerPhone2,
-      governorate: matchedGov || prev.governorate,
-      region: aiExtractedData.region || prev.region,
-      notes: aiExtractedData.notes ? (prev.notes ? `${prev.notes} | ${aiExtractedData.notes}` : aiExtractedData.notes) : prev.notes,
+      customerName: aiExtractedData.customerName || '',
+      customerPhone: aiExtractedData.customerPhone || '',
+      customerPhone2: aiExtractedData.customerPhone2 || '',
+      governorate: matchedGov || '',
+      region: aiExtractedData.region || '',
+      notes: aiExtractedData.notes || '',
     }));
 
-    // 3. Set total price if available
+    // 3. Set total price cleanly (reset if new order has no extracted price)
     if (aiExtractedData.totalPrice && aiExtractedData.totalPrice > 0) {
       setManualTotal(aiExtractedData.totalPrice.toString());
+    } else {
+      setManualTotal('');
     }
 
     // ملاحظة: اختيار المنتجات يدوي من قبل المستخدم (بدون إضافة تلقائية من الذكاء)
@@ -623,20 +625,22 @@ export default function OrderEntryPage() {
         return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
       }) || resJson.data?.governorate || 'بغداد';
 
-      // 3. Update form fields
+      // 3. Update form fields cleanly (never keep/append notes or fields from a previous order)
       setFormData(prev => ({
         ...prev,
-        customerName: resJson.data?.customerName || prev.customerName,
-        customerPhone: resJson.data?.customerPhone || prev.customerPhone,
-        customerPhone2: resJson.data?.customerPhone2 || prev.customerPhone2,
-        governorate: matchedGov || prev.governorate,
-        region: resJson.data?.region || prev.region,
-        notes: resJson.data?.notes ? (prev.notes ? `${prev.notes} | ${resJson.data.notes}` : resJson.data.notes) : prev.notes,
+        customerName: resJson.data?.customerName || '',
+        customerPhone: resJson.data?.customerPhone || '',
+        customerPhone2: resJson.data?.customerPhone2 || '',
+        governorate: matchedGov || '',
+        region: resJson.data?.region || '',
+        notes: resJson.data?.notes || '',
       }));
 
-      // 4. Update total amount if parsed
+      // 4. Update total amount cleanly (reset if new order has no extracted price)
       if (resJson.data?.totalPrice && resJson.data.totalPrice > 0) {
         setManualTotal(resJson.data.totalPrice.toString());
+      } else {
+        setManualTotal('');
       }
 
       setInlineAiText('');
@@ -1187,6 +1191,7 @@ export default function OrderEntryPage() {
       });
       setCart([]);
       setSearchQuery('');
+      setManualTotal('');
       setInlineAiSuccess(false);
       
     } catch (error) {
