@@ -120,6 +120,22 @@ export default function OrderEntryPage() {
   const [showGovDropdown, setShowGovDropdown] = useState(false);
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [notificationModal, setNotificationModal] = useState({ show: false, message: '' });
+  const [bottomToast, setBottomToast] = useState<{ show: boolean; message: string }>({ show: false, message: '' });
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerBottomToast = (message: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setBottomToast({ show: true, message });
+    toastTimerRef.current = setTimeout(() => {
+      setBottomToast({ show: false, message: '' });
+    }, 3500);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // AI Order Modal State
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
@@ -1155,7 +1171,7 @@ export default function OrderEntryPage() {
         console.error("Failed to trigger Pixels:", pixelErr);
       }
 
-      setNotificationModal({ show: true, message: 'تم حفظ الطلب وتحديث المخزون بنجاح!' });
+      triggerBottomToast('تم حفظ الطلب وتحديث المخزون بنجاح!');
       
       // Reset State
       setHasAttemptedSubmit(false);
@@ -1813,6 +1829,21 @@ export default function OrderEntryPage() {
         </div>
       </div>
       </div>
+
+      {bottomToast.show && (
+        <div className={styles.bottomToast} role="status" aria-live="polite">
+          <span style={{ fontSize: '1.15rem' }}>✅</span>
+          <span>{bottomToast.message}</span>
+          <button
+            type="button"
+            className={styles.bottomToastClose}
+            onClick={() => setBottomToast({ show: false, message: '' })}
+            aria-label="إغلاق الإشعار"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {notificationModal.show && (
         <div className={styles.modalOverlay}>
