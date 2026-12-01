@@ -7166,7 +7166,7 @@ export default function OrdersListPage() {
         <div className={styles.modalOverlay} onClick={() => setPrintModalState({ show: false, size: '' })}>
           <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h2>خيارات الطباعة ${printModalState.template === 'spire' ? '⚡ (نموذج سبير SPIRE)' : ''}</h2>
+              <h2>🖨️ خيارات الطباعة {printModalState.template === 'spire' ? '⚡ (نموذج سبير SPIRE)' : ''}</h2>
               <button
                 className={styles.closeButton}
                 onClick={() => setPrintModalState({ show: false, size: '', template: 'spire' })}
@@ -7182,23 +7182,25 @@ export default function OrdersListPage() {
                 gridTemplateColumns: '1fr 1fr',
                 gap: '8px',
                 marginBottom: '1rem',
-                padding: '4px',
-                backgroundColor: 'rgba(0,0,0,0.2)',
-                borderRadius: '10px'
+                padding: '5px',
+                backgroundColor: 'var(--background)',
+                border: '1.5px solid var(--border)',
+                borderRadius: '12px'
               }}>
                 <button
                   type="button"
                   onClick={() => setPrintModalState(prev => ({ ...prev, template: 'spire' }))}
                   style={{
-                    padding: '8px 10px',
-                    borderRadius: '8px',
-                    border: printModalState.template === 'spire' ? '2px solid #0284c7' : '1px solid transparent',
-                    background: printModalState.template === 'spire' ? 'rgba(2, 132, 199, 0.25)' : 'transparent',
-                    color: printModalState.template === 'spire' ? '#38bdf8' : '#94a3b8',
-                    fontWeight: 'bold',
+                    padding: '9px 10px',
+                    borderRadius: '9px',
+                    border: printModalState.template === 'spire' ? '1.5px solid #0284c7' : '1px solid transparent',
+                    background: printModalState.template === 'spire' ? 'rgba(2, 132, 199, 0.14)' : 'transparent',
+                    color: printModalState.template === 'spire' ? '#0284c7' : 'var(--text-muted)',
+                    fontWeight: 800,
                     cursor: 'pointer',
                     fontFamily: 'inherit',
-                    fontSize: '0.85rem'
+                    fontSize: '0.88rem',
+                    transition: 'all 0.2s'
                   }}
                 >
                   ⚡ نموذج سبير (SPIRE)
@@ -7207,15 +7209,16 @@ export default function OrdersListPage() {
                   type="button"
                   onClick={() => setPrintModalState(prev => ({ ...prev, template: 'default' }))}
                   style={{
-                    padding: '8px 10px',
-                    borderRadius: '8px',
-                    border: printModalState.template === 'default' ? '2px solid #3b82f6' : '1px solid transparent',
-                    background: printModalState.template === 'default' ? 'rgba(59, 130, 246, 0.25)' : 'transparent',
-                    color: printModalState.template === 'default' ? '#60a5fa' : '#94a3b8',
-                    fontWeight: 'bold',
+                    padding: '9px 10px',
+                    borderRadius: '9px',
+                    border: printModalState.template === 'default' ? '1.5px solid var(--primary)' : '1px solid transparent',
+                    background: printModalState.template === 'default' ? 'rgba(139, 92, 246, 0.14)' : 'transparent',
+                    color: printModalState.template === 'default' ? 'var(--primary)' : 'var(--text-muted)',
+                    fontWeight: 800,
                     cursor: 'pointer',
                     fontFamily: 'inherit',
-                    fontSize: '0.85rem'
+                    fontSize: '0.88rem',
+                    transition: 'all 0.2s'
                   }}
                 >
                   🏷️ نموذج الوساطة الافتراضي
@@ -7223,20 +7226,20 @@ export default function OrdersListPage() {
               </div>
               {/* Store Name Selection for Waybills */}
               <div style={{
-                background: 'rgba(255, 255, 255, 0.04)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
+                background: 'var(--background)',
+                border: '1.5px solid var(--border)',
                 borderRadius: '12px',
                 padding: '12px 14px',
                 marginBottom: '1rem',
                 textAlign: 'right'
               }}>
-                <div style={{ fontSize: '0.9rem', fontWeight: 'bold', color: '#f8fafc', marginBottom: '8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <span>🏷️</span>
                     <span>اسم المتجر على البوليصة (الوصل):</span>
                   </div>
                   {printStoreNameMode === 'auto' && (
-                    <span style={{ fontSize: '0.75rem', color: '#10b981', background: 'rgba(16, 185, 129, 0.15)', padding: '2px 8px', borderRadius: '6px' }}>
+                    <span style={{ fontSize: '0.76rem', color: '#059669', background: 'rgba(16, 185, 129, 0.14)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '2px 8px', borderRadius: '6px', fontWeight: 700 }}>
                       ⚡ تحديد ذكي لكل طلب
                     </span>
                   )}
@@ -7251,14 +7254,15 @@ export default function OrdersListPage() {
                     }}
                     style={{
                       padding: '8px 10px',
-                      borderRadius: '8px',
-                      border: printStoreNameMode === 'auto' ? '2px solid #3b82f6' : '1px solid rgba(255,255,255,0.1)',
-                      background: printStoreNameMode === 'auto' ? 'rgba(59, 130, 246, 0.2)' : 'rgba(255,255,255,0.02)',
-                      color: printStoreNameMode === 'auto' ? '#60a5fa' : '#94a3b8',
-                      fontWeight: 'bold',
+                      borderRadius: '9px',
+                      border: printStoreNameMode === 'auto' ? '1.5px solid #2563eb' : '1px solid var(--border)',
+                      background: printStoreNameMode === 'auto' ? 'rgba(37, 99, 235, 0.12)' : 'var(--surface)',
+                      color: printStoreNameMode === 'auto' ? '#2563eb' : 'var(--text-muted)',
+                      fontWeight: 700,
                       cursor: 'pointer',
-                      fontSize: '0.82rem',
-                      fontFamily: 'inherit'
+                      fontSize: '0.84rem',
+                      fontFamily: 'inherit',
+                      transition: 'all 0.2s'
                     }}
                   >
                     ⚡ تلقائي حسب صفحة المنتج
@@ -7271,14 +7275,15 @@ export default function OrdersListPage() {
                     }}
                     style={{
                       padding: '8px 10px',
-                      borderRadius: '8px',
-                      border: printStoreNameMode === 'custom' ? '2px solid #10b981' : '1px solid rgba(255,255,255,0.1)',
-                      background: printStoreNameMode === 'custom' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255,255,255,0.02)',
-                      color: printStoreNameMode === 'custom' ? '#34d399' : '#94a3b8',
-                      fontWeight: 'bold',
+                      borderRadius: '9px',
+                      border: printStoreNameMode === 'custom' ? '1.5px solid #059669' : '1px solid var(--border)',
+                      background: printStoreNameMode === 'custom' ? 'rgba(16, 185, 129, 0.14)' : 'var(--surface)',
+                      color: printStoreNameMode === 'custom' ? '#059669' : 'var(--text-muted)',
+                      fontWeight: 700,
                       cursor: 'pointer',
-                      fontSize: '0.82rem',
-                      fontFamily: 'inherit'
+                      fontSize: '0.84rem',
+                      fontFamily: 'inherit',
+                      transition: 'all 0.2s'
                     }}
                   >
                     ✏️ اسم ثابت مخصص
@@ -7297,11 +7302,11 @@ export default function OrdersListPage() {
                       }}
                       style={{
                         width: '100%',
-                        padding: '8px 12px',
+                        padding: '9px 12px',
                         borderRadius: '8px',
-                        background: 'rgba(0,0,0,0.3)',
-                        border: '1px solid rgba(255,255,255,0.2)',
-                        color: '#fff',
+                        background: 'var(--surface)',
+                        border: '1.5px solid var(--border)',
+                        color: 'var(--text-main)',
                         fontFamily: 'inherit',
                         fontSize: '0.9rem',
                         boxSizing: 'border-box'
@@ -7311,17 +7316,17 @@ export default function OrdersListPage() {
                 )}
               </div>
 
-              <div style={{ padding: '0.5rem', textAlign: 'center', marginBottom: '0.75rem', fontSize: '1.05rem', color: '#e2e8f0' }}>
+              <div style={{ padding: '0.5rem', textAlign: 'center', marginBottom: '0.85rem', fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)' }}>
                 هل تريد طباعة الملصق بالمبلغ الإجمالي أم الصافي؟
               </div>
-              <div className={styles.companyList} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div className={styles.companyList} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                 <button
                   className={styles.companyCard}
                   onClick={() => { handlePrintLabels(printModalState.size, true, printModalState.template || 'spire'); setPrintModalState({ show: false, size: '', template: 'spire' }); }}
                   style={{
-                    background: 'rgba(16, 185, 129, 0.1)', border: '1px solid #10b981',
-                    cursor: 'pointer', width: '100%', textAlign: 'center', padding: '1rem', borderRadius: '12px',
-                    fontFamily: 'inherit', color: '#10b981', fontWeight: 'bold', fontSize: '1.1rem'
+                    background: 'rgba(16, 185, 129, 0.12)', border: '1.5px solid #059669',
+                    cursor: 'pointer', width: '100%', textAlign: 'center', padding: '0.95rem', borderRadius: '12px',
+                    fontFamily: 'inherit', color: '#059669', fontWeight: 800, fontSize: '1.05rem'
                   }}
                 >
                   طباعة بالمبلغ الإجمالي (بدون خصم التوصيل)
@@ -7330,9 +7335,9 @@ export default function OrdersListPage() {
                   className={styles.companyCard}
                   onClick={() => { handlePrintLabels(printModalState.size, false, printModalState.template || 'spire'); setPrintModalState({ show: false, size: '', template: 'spire' }); }}
                   style={{
-                    background: 'rgba(59, 130, 246, 0.1)', border: '1px solid #3b82f6',
-                    cursor: 'pointer', width: '100%', textAlign: 'center', padding: '1rem', borderRadius: '12px',
-                    fontFamily: 'inherit', color: '#3b82f6', fontWeight: 'bold', fontSize: '1.1rem'
+                    background: 'rgba(37, 99, 235, 0.1)', border: '1.5px solid #2563eb',
+                    cursor: 'pointer', width: '100%', textAlign: 'center', padding: '0.95rem', borderRadius: '12px',
+                    fontFamily: 'inherit', color: '#2563eb', fontWeight: 800, fontSize: '1.05rem'
                   }}
                 >
                   طباعة بالمبلغ الصافي (مخصوم منه التوصيل)
