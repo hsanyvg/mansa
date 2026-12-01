@@ -1,6 +1,6 @@
 .container {
   padding: 2rem;
-  background-color: var(--surface);
+  background-color: var(--background);
   min-height: 100vh;
   color: var(--text-main);
   direction: rtl; /* Ensure RTL layout */
@@ -242,7 +242,8 @@
 .tableWrapper {
   background-color: var(--surface);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
+  border: 1.5px solid var(--border);
+  box-shadow: 0 8px 28px -6px rgba(109, 40, 217, 0.1), 0 2px 8px rgba(0, 0, 0, 0.03);
   overflow-x: auto;
 }
 
@@ -253,13 +254,13 @@
 }
 
 .table th {
-  background-color: var(--surface);
-  padding: 1.25rem 1rem;
+  background-color: var(--surface-light);
+  padding: 1.15rem 1rem;
   text-align: right;
-  font-weight: bold;
-  font-size: 1.05rem;
-  color: var(--text-muted);
-  border-bottom: 1px solid var(--border);
+  font-weight: 800;
+  font-size: 1rem;
+  color: var(--text-main);
+  border-bottom: 1.5px solid var(--border);
   white-space: normal;
   word-wrap: break-word;
 }

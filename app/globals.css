@@ -33,25 +33,25 @@
 }
 
 [data-theme="light"] {
-  --primary-glow: rgba(139, 92, 246, 0.2);
-  --background: #f4f0fa; /* Very light purple */ 
-  --surface: #fdfcff; /* Light creamy purple */ 
-  --surface-hover: #CBD5E1;
-  --border: rgba(0, 0, 0, 0.08);
-  --text-main: #0F172A;
-  --text-muted: #475569;
-  --sidebar-bg: #fdfcff;
-  --submenu-bg: #f4f0fa;
-  --menu-text: #475569;
-  --menu-hover-bg: rgba(0,0,0,0.05);
-  --menu-text-active: #0F172A;
-  --auth-bg: #eaddf5;
-  --auth-card-bg: #fdfcff;
+  --primary-glow: rgba(139, 92, 246, 0.22);
+  --background: #ebe4f6; /* Creamy soft lavender canvas for clear depth */
+  --surface: #faf8fe; /* Warm creamy porcelain cards */
+  --surface-hover: #e2d8f3; /* Soft lilac hover */
+  --border: rgba(109, 40, 217, 0.14); /* Crisp purple-tinted borders */
+  --text-main: #1e1633; /* Deep royal plum-ink for sharp contrast */
+  --text-muted: #5b4f73; /* Readable muted plum */
+  --sidebar-bg: #f5f0fc; /* Creamy lilac sidebar */
+  --submenu-bg: #e7def4;
+  --menu-text: #5b4f73;
+  --menu-hover-bg: rgba(139, 92, 246, 0.1);
+  --menu-text-active: #4c1d95;
+  --auth-bg: #e4d8f5;
+  --auth-card-bg: #faf8fe;
   
   /* Additional UI elements for Light Mode */
-  --surface-light: #f4f0fa;
-  --surface-light-border: rgba(0, 0, 0, 0.15);
-  --chart-line: rgba(0, 0, 0, 0.08);
+  --surface-light: #f2ecfa;
+  --surface-light-border: rgba(109, 40, 217, 0.18);
+  --chart-line: rgba(109, 40, 217, 0.1);
   --text-inverse: #FFFFFF;
 }
 
