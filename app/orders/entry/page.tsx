@@ -528,6 +528,9 @@ export default function OrderEntryPage() {
         governorate: matchedGov
       });
       setAiSource(resJson.source || 'google_gemini_ai');
+      if (resJson.aiWarning) {
+        setAiError(resJson.aiWarning);
+      }
     } catch (err: any) {
       setAiError(err?.message || 'حدث خطأ أثناء الاتصال بالذكاء الاصطناعي');
     } finally {
@@ -622,10 +625,17 @@ export default function OrderEntryPage() {
       }
 
       setInlineAiText('');
-      setNotificationModal({
-        show: true,
-        message: '✨ تم استخراج بيانات الطلب وتعبئتها في الحقول بنجاح! يمكنك الآن اختيار المنتجات يدوياً وتعديل أي حقل.'
-      });
+      if (resJson.aiWarning) {
+        setNotificationModal({
+          show: true,
+          message: `⚠️ تنبيه: ${resJson.aiWarning}\n\n(تمت التعبئة بالمحلل الاحتياطي مؤقتاً، يرجى مراجعة الحقول)`
+        });
+      } else {
+        setNotificationModal({
+          show: true,
+          message: '✨ تم استخراج بيانات الطلب بالذكاء الاصطناعي (Google Gemini) بنجاح! يمكنك الآن اختيار المنتجات يدوياً وتعديل أي حقل.'
+        });
+      }
     } catch (err: any) {
       setNotificationModal({
         show: true,

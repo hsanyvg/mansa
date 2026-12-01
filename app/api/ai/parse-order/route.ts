@@ -68,11 +68,21 @@ export async function POST(req: NextRequest) {
     const apiKey = process.env.GEMINI_API_KEY;
     let rawReply = '';
     let parsedData: any = null;
+    let usedModel = '';
+    let lastAiError = '';
 
-    if (apiKey) {
+    if (!apiKey) {
+      lastAiError = 'مفتاح GEMINI_API_KEY غير موجود في ملف .env.local';
+    } else {
       try {
         const genAI = new GoogleGenerativeAI(apiKey);
-        const models = ['gemini-1.5-flash', 'gemini-2.0-flash-exp', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+        const models = [
+          'gemini-3.5-flash-lite',
+          'gemini-flash-lite-latest',
+          'gemini-2.5-flash-lite',
+          'gemini-3.8-flash',
+          'gemini-flash-latest'
+        ];
         
         for (const modelName of models) {
           try {
@@ -87,13 +97,23 @@ export async function POST(req: NextRequest) {
             const result = await model.generateContent(text);
             const response = await result.response;
             rawReply = response.text();
-            if (rawReply) break;
+            if (rawReply) {
+              usedModel = modelName;
+              break;
+            }
           } catch (modelErr: any) {
-            console.warn(`Model ${modelName} attempt failed:`, modelErr?.message);
+            const msg = modelErr?.message || String(modelErr);
+            lastAiError = msg;
+            console.warn(`Model ${modelName} attempt failed:`, msg);
+            // If 402 Payment Required or 401/403 Invalid Key, no need to spam remaining models
+            if (msg.includes('402') || msg.includes('prepayment credits') || msg.includes('API_KEY_INVALID')) {
+              break;
+            }
           }
         }
       } catch (aiErr: any) {
-        console.warn('Google Gemini API initialization/request error:', aiErr?.message);
+        lastAiError = aiErr?.message || String(aiErr);
+        console.warn('Google Gemini API initialization/request error:', lastAiError);
       }
     }
 
@@ -137,10 +157,25 @@ export async function POST(req: NextRequest) {
     // 3. Normalize governorate to exact system list
     parsedData.governorate = matchGov(parsedData.governorate || text);
 
+    let aiWarning = '';
+    if (!rawReply) {
+      if (lastAiError.includes('402') || lastAiError.includes('prepayment credits')) {
+        aiWarning = 'ذكاء Google Gemini متوقف حالياً لأن رصيد المشروع المسبق منتهي (خطأ 402). يرجى إنشاء مفتاح جديد في مشروع مجاني أو شحن الرصيد في Google AI Studio.';
+      } else if (lastAiError.includes('429') || lastAiError.includes('quota')) {
+        aiWarning = 'تم الوصول للحد الأقصى المؤقت لطلبات Google Gemini (خطأ 429).';
+      } else if (lastAiError.includes('API_KEY_INVALID') || lastAiError.includes('400') || lastAiError.includes('403')) {
+        aiWarning = 'مفتاح Google Gemini API غير صالح أو غير مفعل.';
+      } else if (lastAiError) {
+        aiWarning = `تعذر الاتصال بـ Google Gemini: ${lastAiError.slice(0, 140)}`;
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       data: parsedData,
-      source: rawReply ? 'google_gemini_ai' : 'local_ai_parser'
+      source: rawReply ? 'google_gemini_ai' : 'local_ai_parser',
+      model: usedModel || undefined,
+      aiWarning: aiWarning || undefined
     });
 
   } catch (error: any) {
