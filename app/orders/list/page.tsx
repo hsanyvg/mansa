@@ -5974,15 +5974,16 @@ export default function OrdersListPage() {
               <button className={styles.closeButton} onClick={() => setShowStatsModal(false)}>×</button>
             </div>
 
-            <div style={{ display: 'flex', gap: '0.5rem', padding: '1rem 1.5rem 0', borderBottom: '1px solid rgba(255,255,255,0.08)', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', padding: '1rem 1.5rem 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
               <button
                 onClick={() => setStatsActiveTab('kpis')}
                 style={{
                   padding: '0.6rem 1.2rem',
-                  borderRadius: '8px 8px 0 0',
-                  border: 'none',
-                  backgroundColor: statsActiveTab === 'kpis' ? '#10b981' : 'rgba(255,255,255,0.05)',
-                  color: statsActiveTab === 'kpis' ? '#fff' : 'var(--text-muted)',
+                  borderRadius: '10px 10px 0 0',
+                  border: statsActiveTab === 'kpis' ? 'none' : '1px solid var(--border)',
+                  borderBottom: 'none',
+                  backgroundColor: statsActiveTab === 'kpis' ? '#059669' : 'var(--background)',
+                  color: statsActiveTab === 'kpis' ? '#fff' : 'var(--text-main)',
                   fontWeight: 'bold',
                   cursor: 'pointer',
                   display: 'flex',
@@ -5998,10 +5999,11 @@ export default function OrdersListPage() {
                 onClick={() => setStatsActiveTab('products')}
                 style={{
                   padding: '0.6rem 1.2rem',
-                  borderRadius: '8px 8px 0 0',
-                  border: 'none',
-                  backgroundColor: statsActiveTab === 'products' ? '#3b82f6' : 'rgba(255,255,255,0.05)',
-                  color: statsActiveTab === 'products' ? '#fff' : 'var(--text-muted)',
+                  borderRadius: '10px 10px 0 0',
+                  border: statsActiveTab === 'products' ? 'none' : '1px solid var(--border)',
+                  borderBottom: 'none',
+                  backgroundColor: statsActiveTab === 'products' ? 'var(--primary)' : 'var(--background)',
+                  color: statsActiveTab === 'products' ? '#fff' : 'var(--text-main)',
                   fontWeight: 'bold',
                   cursor: 'pointer',
                   display: 'flex',
@@ -6017,10 +6019,11 @@ export default function OrdersListPage() {
                 onClick={() => setStatsActiveTab('pages')}
                 style={{
                   padding: '0.6rem 1.2rem',
-                  borderRadius: '8px 8px 0 0',
-                  border: 'none',
-                  backgroundColor: statsActiveTab === 'pages' ? '#3b82f6' : 'rgba(255,255,255,0.05)',
-                  color: statsActiveTab === 'pages' ? '#fff' : 'var(--text-muted)',
+                  borderRadius: '10px 10px 0 0',
+                  border: statsActiveTab === 'pages' ? 'none' : '1px solid var(--border)',
+                  borderBottom: 'none',
+                  backgroundColor: statsActiveTab === 'pages' ? 'var(--primary)' : 'var(--background)',
+                  color: statsActiveTab === 'pages' ? '#fff' : 'var(--text-main)',
                   fontWeight: 'bold',
                   cursor: 'pointer',
                   display: 'flex',
@@ -6036,10 +6039,11 @@ export default function OrdersListPage() {
                 onClick={() => setStatsActiveTab('mainCat')}
                 style={{
                   padding: '0.6rem 1.2rem',
-                  borderRadius: '8px 8px 0 0',
-                  border: 'none',
-                  backgroundColor: statsActiveTab === 'mainCat' ? '#3b82f6' : 'rgba(255,255,255,0.05)',
-                  color: statsActiveTab === 'mainCat' ? '#fff' : 'var(--text-muted)',
+                  borderRadius: '10px 10px 0 0',
+                  border: statsActiveTab === 'mainCat' ? 'none' : '1px solid var(--border)',
+                  borderBottom: 'none',
+                  backgroundColor: statsActiveTab === 'mainCat' ? 'var(--primary)' : 'var(--background)',
+                  color: statsActiveTab === 'mainCat' ? '#fff' : 'var(--text-main)',
                   fontWeight: 'bold',
                   cursor: 'pointer',
                   display: 'flex',
@@ -6054,9 +6058,9 @@ export default function OrdersListPage() {
             </div>
 
             <div className={styles.modalBody} style={{ padding: '1.5rem', overflowY: 'auto', flex: 1 }}>
-              <div style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.2)', padding: '0.8rem 1rem', borderRadius: '8px', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                <span style={{ color: '#60a5fa', fontSize: '0.9rem' }}>
-                  💡 <strong>ملاحظة:</strong> اضغط على زر <strong>[تصفية وعرض الطلبات 🔍]</strong> أمام أي عنصر لفلترة جدول الطلبات الرئيسي وعرض طلبات هذا العنصر فقط!
+              <div style={{ backgroundColor: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.25)', padding: '0.85rem 1.1rem', borderRadius: '10px', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <span style={{ color: 'var(--text-main)', fontSize: '0.9rem', fontWeight: 600 }}>
+                  💡 <strong>ملاحظة:</strong> اضغط على زر <strong style={{ color: 'var(--primary)' }}>[تصفية وعرض الطلبات 🔍]</strong> أمام أي عنصر لفلترة جدول الطلبات الرئيسي وعرض طلبات هذا العنصر فقط!
                 </span>
                 <button
                   onClick={exportStatsToExcel}
@@ -6064,8 +6068,8 @@ export default function OrdersListPage() {
                     backgroundColor: 'var(--primary)',
                     color: '#fff',
                     border: 'none',
-                    padding: '0.4rem 0.8rem',
-                    borderRadius: '6px',
+                    padding: '0.45rem 0.9rem',
+                    borderRadius: '8px',
                     fontWeight: 'bold',
                     cursor: 'pointer',
                     display: 'flex',
@@ -6082,88 +6086,88 @@ export default function OrdersListPage() {
               {statsActiveTab === 'kpis' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
                   {/* Progress Bar */}
-                  <div style={{ backgroundColor: 'var(--surface)', padding: '1.2rem', borderRadius: '10px', border: '1px solid var(--border)' }}>
-                    <h3 style={{ margin: '0 0 0.8rem 0', fontSize: '1.1rem', color: '#fff', display: 'flex', justifyContent: 'space-between' }}>
+                  <div style={{ backgroundColor: 'var(--background)', padding: '1.2rem', borderRadius: '12px', border: '1.5px solid var(--border)' }}>
+                    <h3 style={{ margin: '0 0 0.8rem 0', fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span>📊 التوزيع النسبي لحالات الطلبات</span>
-                      <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>إجمالي: {statsData.totalOrdersCount} طلب</span>
+                      <span style={{ fontSize: '0.92rem', color: 'var(--text-muted)', fontWeight: 700 }}>إجمالي: <strong style={{ color: 'var(--text-main)' }}>{statsData.totalOrdersCount}</strong> طلب</span>
                     </h3>
-                    <div style={{ width: '100%', height: '24px', backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: '12px', overflow: 'hidden', display: 'flex', margin: '0.8rem 0' }}>
+                    <div style={{ width: '100%', height: '24px', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', overflow: 'hidden', display: 'flex', margin: '0.8rem 0' }}>
                       {Number(statsData.deliveredPct) > 0 && (
                         <div style={{ width: `${statsData.deliveredPct}%`, backgroundColor: 'var(--primary)', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الواصل: ${statsData.deliveredPct}%`}>
                           {Number(statsData.deliveredPct) >= 8 ? `${statsData.deliveredPct}%` : ''}
                         </div>
                       )}
                       {Number(statsData.inProgressPct) > 0 && (
-                        <div style={{ width: `${statsData.inProgressPct}%`, backgroundColor: '#3b82f6', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`قيد التوصيل: ${statsData.inProgressPct}%`}>
+                        <div style={{ width: `${statsData.inProgressPct}%`, backgroundColor: '#2563eb', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`قيد التوصيل: ${statsData.inProgressPct}%`}>
                           {Number(statsData.inProgressPct) >= 8 ? `${statsData.inProgressPct}%` : ''}
                         </div>
                       )}
                       {Number(statsData.returnedPct) > 0 && (
-                        <div style={{ width: `${statsData.returnedPct}%`, backgroundColor: '#f97316', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الراجع: ${statsData.returnedPct}%`}>
+                        <div style={{ width: `${statsData.returnedPct}%`, backgroundColor: '#ea580c', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الراجع: ${statsData.returnedPct}%`}>
                           {Number(statsData.returnedPct) >= 8 ? `${statsData.returnedPct}%` : ''}
                         </div>
                       )}
                       {Number(statsData.cancelledPct) > 0 && (
-                        <div style={{ width: `${statsData.cancelledPct}%`, backgroundColor: '#ef4444', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الملغي: ${statsData.cancelledPct}%`}>
+                        <div style={{ width: `${statsData.cancelledPct}%`, backgroundColor: '#dc2626', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الملغي: ${statsData.cancelledPct}%`}>
                           {Number(statsData.cancelledPct) >= 8 ? `${statsData.cancelledPct}%` : ''}
                         </div>
                       )}
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-around', flexWrap: 'wrap', gap: '0.5rem', marginTop: '1rem', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-around', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1rem', fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-main)' }}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: 'var(--primary)', display: 'inline-block' }}></span> واصل ومكتمل ({statsData.deliveredPct}%)</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#3b82f6', display: 'inline-block' }}></span> قيد التوصيل / التجهيز ({statsData.inProgressPct}%)</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#f97316', display: 'inline-block' }}></span> راجعات ({statsData.returnedPct}%)</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#ef4444', display: 'inline-block' }}></span> ملغي ({statsData.cancelledPct}%)</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#2563eb', display: 'inline-block' }}></span> قيد التوصيل / التجهيز ({statsData.inProgressPct}%)</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#ea580c', display: 'inline-block' }}></span> راجعات ({statsData.returnedPct}%)</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#dc2626', display: 'inline-block' }}></span> ملغي ({statsData.cancelledPct}%)</span>
                     </div>
                   </div>
 
                   {/* KPI Cards Grid */}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                    <div style={{ backgroundColor: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '1.2rem', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ backgroundColor: 'rgba(16, 185, 129, 0.1)', border: '1.5px solid rgba(16, 185, 129, 0.35)', padding: '1.2rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ color: '#10b981', fontWeight: 'bold', fontSize: '1.05rem' }}>🟢 الطلبات الواصلة والمكتملة</span>
-                        <span style={{ backgroundColor: 'var(--primary)', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.deliveredPct}%</span>
+                        <span style={{ color: '#059669', fontWeight: 800, fontSize: '1.05rem' }}>🟢 الطلبات الواصلة والمكتملة</span>
+                        <span style={{ backgroundColor: 'var(--primary)', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.65rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.deliveredPct}%</span>
                       </div>
-                      <div style={{ fontSize: '1.8rem', fontWeight: 'bold', color: '#fff', margin: '0.4rem 0' }}>{statsData.deliveredCount} <span style={{ fontSize: '1rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>طلب</span></div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(16, 185, 129, 0.2)', paddingTop: '0.6rem' }}>
-                        <span>عدد القطع: <strong>{statsData.deliveredQty}</strong></span>
-                        <span>المبلغ: <strong style={{ color: '#10b981' }}>{statsData.deliveredAmount.toLocaleString()} دينار</strong></span>
+                      <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--text-main)', margin: '0.4rem 0' }}>{statsData.deliveredCount} <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)' }}>طلب</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(16, 185, 129, 0.25)', paddingTop: '0.6rem' }}>
+                        <span>عدد القطع: <strong style={{ color: 'var(--text-main)' }}>{statsData.deliveredQty}</strong></span>
+                        <span>المبلغ: <strong style={{ color: '#059669' }}>{statsData.deliveredAmount.toLocaleString()} دينار</strong></span>
                       </div>
                     </div>
 
-                    <div style={{ backgroundColor: 'rgba(249, 115, 22, 0.1)', border: '1px solid rgba(249, 115, 22, 0.3)', padding: '1.2rem', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ backgroundColor: 'rgba(249, 115, 22, 0.1)', border: '1.5px solid rgba(249, 115, 22, 0.35)', padding: '1.2rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ color: '#f97316', fontWeight: 'bold', fontSize: '1.05rem' }}>🟠 الطلبات الراجعة</span>
-                        <span style={{ backgroundColor: '#f97316', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.returnedPct}%</span>
+                        <span style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.05rem' }}>🟠 الطلبات الراجعة</span>
+                        <span style={{ backgroundColor: '#ea580c', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.65rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.returnedPct}%</span>
                       </div>
-                      <div style={{ fontSize: '1.8rem', fontWeight: 'bold', color: '#fff', margin: '0.4rem 0' }}>{statsData.returnedCount} <span style={{ fontSize: '1rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>طلب</span></div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(249, 115, 22, 0.2)', paddingTop: '0.6rem' }}>
-                        <span>عدد القطع: <strong>{statsData.returnedQty}</strong></span>
-                        <span>المبلغ: <strong style={{ color: '#f97316' }}>{statsData.returnedAmount.toLocaleString()} دينار</strong></span>
+                      <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--text-main)', margin: '0.4rem 0' }}>{statsData.returnedCount} <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)' }}>طلب</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(249, 115, 22, 0.25)', paddingTop: '0.6rem' }}>
+                        <span>عدد القطع: <strong style={{ color: 'var(--text-main)' }}>{statsData.returnedQty}</strong></span>
+                        <span>المبلغ: <strong style={{ color: '#ea580c' }}>{statsData.returnedAmount.toLocaleString()} دينار</strong></span>
                       </div>
                     </div>
 
-                    <div style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '1.2rem', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', border: '1.5px solid rgba(59, 130, 246, 0.35)', padding: '1.2rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ color: '#60a5fa', fontWeight: 'bold', fontSize: '1.05rem' }}>⏳ قيد التوصيل والتجهيز</span>
-                        <span style={{ backgroundColor: '#3b82f6', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.inProgressPct}%</span>
+                        <span style={{ color: '#2563eb', fontWeight: 800, fontSize: '1.05rem' }}>⏳ قيد التوصيل والتجهيز</span>
+                        <span style={{ backgroundColor: '#2563eb', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.65rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.inProgressPct}%</span>
                       </div>
-                      <div style={{ fontSize: '1.8rem', fontWeight: 'bold', color: '#fff', margin: '0.4rem 0' }}>{statsData.inProgressCount} <span style={{ fontSize: '1rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>طلب</span></div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(59, 130, 246, 0.2)', paddingTop: '0.6rem' }}>
-                        <span>عدد القطع: <strong>{statsData.inProgressQty}</strong></span>
-                        <span>المبلغ: <strong style={{ color: '#60a5fa' }}>{statsData.inProgressAmount.toLocaleString()} دينار</strong></span>
+                      <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--text-main)', margin: '0.4rem 0' }}>{statsData.inProgressCount} <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)' }}>طلب</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(59, 130, 246, 0.25)', paddingTop: '0.6rem' }}>
+                        <span>عدد القطع: <strong style={{ color: 'var(--text-main)' }}>{statsData.inProgressQty}</strong></span>
+                        <span>المبلغ: <strong style={{ color: '#2563eb' }}>{statsData.inProgressAmount.toLocaleString()} دينار</strong></span>
                       </div>
                     </div>
 
-                    <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '1.2rem', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1.5px solid rgba(239, 68, 68, 0.35)', padding: '1.2rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ color: '#ef4444', fontWeight: 'bold', fontSize: '1.05rem' }}>🔴 الطلبات الملغاة</span>
-                        <span style={{ backgroundColor: '#ef4444', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.cancelledPct}%</span>
+                        <span style={{ color: '#dc2626', fontWeight: 800, fontSize: '1.05rem' }}>🔴 الطلبات الملغاة</span>
+                        <span style={{ backgroundColor: '#dc2626', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.65rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.cancelledPct}%</span>
                       </div>
-                      <div style={{ fontSize: '1.8rem', fontWeight: 'bold', color: '#fff', margin: '0.4rem 0' }}>{statsData.cancelledCount} <span style={{ fontSize: '1rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>طلب</span></div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(239, 68, 68, 0.2)', paddingTop: '0.6rem' }}>
-                        <span>عدد القطع: <strong>{statsData.cancelledQty}</strong></span>
-                        <span>المبلغ: <strong style={{ color: '#ef4444' }}>{statsData.cancelledAmount.toLocaleString()} دينار</strong></span>
+                      <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--text-main)', margin: '0.4rem 0' }}>{statsData.cancelledCount} <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)' }}>طلب</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(239, 68, 68, 0.25)', paddingTop: '0.6rem' }}>
+                        <span>عدد القطع: <strong style={{ color: 'var(--text-main)' }}>{statsData.cancelledQty}</strong></span>
+                        <span>المبلغ: <strong style={{ color: '#dc2626' }}>{statsData.cancelledAmount.toLocaleString()} دينار</strong></span>
                       </div>
                     </div>
                   </div>
@@ -6180,21 +6184,21 @@ export default function OrdersListPage() {
                       return (
                         <div key={idx} style={{
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          padding: '0.8rem 1rem', backgroundColor: isFiltered ? 'rgba(59, 130, 246, 0.2)' : 'var(--surface)',
-                          border: isFiltered ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.05)', borderRadius: '8px',
+                          padding: '0.85rem 1.1rem', backgroundColor: isFiltered ? 'rgba(139, 92, 246, 0.14)' : 'var(--background)',
+                          border: isFiltered ? '1.5px solid var(--primary)' : '1px solid var(--border)', borderRadius: '10px',
                           flexWrap: 'wrap', gap: '0.8rem'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#2a2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
+                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
                             <div>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', color: '#fff' }}>{prod.name}</div>
-                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>موجود في <strong>{prod.orderCount}</strong> طلب</div>
+                              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-main)' }}>{prod.name}</div>
+                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>موجود في <strong style={{ color: 'var(--text-main)' }}>{prod.orderCount}</strong> طلب</div>
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '1.2rem' }}>
                             <div style={{ textAlign: 'left' }}>
-                              <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#10b981' }}>{prod.quantity} <span style={{ fontSize: '0.8rem' }}>قطعة</span></div>
-                              {prod.amount > 0 && <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{prod.amount.toLocaleString()} دينار</div>}
+                              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#059669' }}>{prod.quantity} <span style={{ fontSize: '0.8rem' }}>قطعة</span></div>
+                              {prod.amount > 0 && <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', fontWeight: 600 }}>{prod.amount.toLocaleString()} دينار</div>}
                             </div>
                             <button
                               onClick={() => {
@@ -6210,8 +6214,8 @@ export default function OrdersListPage() {
                                 setShowStatsModal(false);
                               }}
                               style={{
-                                backgroundColor: isFiltered ? '#ef4444' : '#3b82f6', color: '#fff', border: 'none',
-                                padding: '0.5rem 1rem', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
+                                backgroundColor: isFiltered ? '#dc2626' : 'var(--primary)', color: '#fff', border: 'none',
+                                padding: '0.5rem 1rem', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
                               }}
                             >
                               {isFiltered ? 'إلغاء التصفية ✖' : 'تصفية وعرض الطلبات 🔍'}
@@ -6235,21 +6239,21 @@ export default function OrdersListPage() {
                       return (
                         <div key={idx} style={{
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          padding: '0.8rem 1rem', backgroundColor: isFiltered ? 'rgba(59, 130, 246, 0.2)' : 'var(--surface)',
-                          border: isFiltered ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.05)', borderRadius: '8px',
+                          padding: '0.85rem 1.1rem', backgroundColor: isFiltered ? 'rgba(139, 92, 246, 0.14)' : 'var(--background)',
+                          border: isFiltered ? '1.5px solid var(--primary)' : '1px solid var(--border)', borderRadius: '10px',
                           flexWrap: 'wrap', gap: '0.8rem'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#2a2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
+                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
                             <div>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', color: '#fff' }}>🌐 {pg.name}</div>
-                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>النسبة من إجمالي الطلبات: <strong style={{ color: '#60a5fa' }}>{pct}%</strong></div>
+                              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-main)' }}>🌐 {pg.name}</div>
+                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>النسبة من إجمالي الطلبات: <strong style={{ color: '#2563eb' }}>{pct}%</strong></div>
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '1.2rem' }}>
                             <div style={{ textAlign: 'left' }}>
-                              <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#f59e0b' }}>{pg.orderCount} <span style={{ fontSize: '0.8rem' }}>طلب</span></div>
-                              <div style={{ fontSize: '0.85rem', color: '#10b981' }}>{pg.quantity} قطعة</div>
+                              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#d97706' }}>{pg.orderCount} <span style={{ fontSize: '0.8rem' }}>طلب</span></div>
+                              <div style={{ fontSize: '0.85rem', color: '#059669', fontWeight: 700 }}>{pg.quantity} قطعة</div>
                             </div>
                             <button
                               onClick={() => {
@@ -6265,8 +6269,8 @@ export default function OrdersListPage() {
                                 setShowStatsModal(false);
                               }}
                               style={{
-                                backgroundColor: isFiltered ? '#ef4444' : '#3b82f6', color: '#fff', border: 'none',
-                                padding: '0.5rem 1rem', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
+                                backgroundColor: isFiltered ? '#dc2626' : 'var(--primary)', color: '#fff', border: 'none',
+                                padding: '0.5rem 1rem', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
                               }}
                             >
                               {isFiltered ? 'إلغاء التصفية ✖' : 'تصفية وعرض الطلبات 🔍'}
@@ -6290,21 +6294,21 @@ export default function OrdersListPage() {
                       return (
                         <div key={idx} style={{
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          padding: '0.8rem 1rem', backgroundColor: isFiltered ? 'rgba(59, 130, 246, 0.2)' : 'var(--surface)',
-                          border: isFiltered ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.05)', borderRadius: '8px',
+                          padding: '0.85rem 1.1rem', backgroundColor: isFiltered ? 'rgba(139, 92, 246, 0.14)' : 'var(--background)',
+                          border: isFiltered ? '1.5px solid var(--primary)' : '1px solid var(--border)', borderRadius: '10px',
                           flexWrap: 'wrap', gap: '0.8rem'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#2a2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
+                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
                             <div>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', color: '#fff' }}>📁 {mCat.name}</div>
-                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>النسبة من إجمالي الطلبات: <strong style={{ color: '#60a5fa' }}>{pct}%</strong></div>
+                              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-main)' }}>📁 {mCat.name}</div>
+                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>النسبة من إجمالي الطلبات: <strong style={{ color: '#2563eb' }}>{pct}%</strong></div>
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '1.2rem' }}>
                             <div style={{ textAlign: 'left' }}>
-                              <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#f59e0b' }}>{mCat.orderCount} <span style={{ fontSize: '0.8rem' }}>طلب</span></div>
-                              <div style={{ fontSize: '0.85rem', color: '#10b981' }}>{mCat.quantity} قطعة</div>
+                              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#d97706' }}>{mCat.orderCount} <span style={{ fontSize: '0.8rem' }}>طلب</span></div>
+                              <div style={{ fontSize: '0.85rem', color: '#059669', fontWeight: 700 }}>{mCat.quantity} قطعة</div>
                             </div>
                             <button
                               onClick={() => {
@@ -6320,8 +6324,8 @@ export default function OrdersListPage() {
                                 setShowStatsModal(false);
                               }}
                               style={{
-                                backgroundColor: isFiltered ? '#ef4444' : '#3b82f6', color: '#fff', border: 'none',
-                                padding: '0.5rem 1rem', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
+                                backgroundColor: isFiltered ? '#dc2626' : 'var(--primary)', color: '#fff', border: 'none',
+                                padding: '0.5rem 1rem', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
                               }}
                             >
                               {isFiltered ? 'إلغاء التصفية ✖' : 'تصفية وعرض الطلبات 🔍'}
@@ -7951,15 +7955,16 @@ export default function OrdersListPage() {
               <button className={styles.closeButton} onClick={() => setShowStatsModal(false)}>×</button>
             </div>
 
-            <div style={{ display: 'flex', gap: '0.5rem', padding: '1rem 1.5rem 0', borderBottom: '1px solid rgba(255,255,255,0.08)', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', padding: '1rem 1.5rem 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
               <button
                 onClick={() => setStatsActiveTab('kpis')}
                 style={{
                   padding: '0.6rem 1.2rem',
-                  borderRadius: '8px 8px 0 0',
-                  border: 'none',
-                  backgroundColor: statsActiveTab === 'kpis' ? '#10b981' : 'rgba(255,255,255,0.05)',
-                  color: statsActiveTab === 'kpis' ? '#fff' : 'var(--text-muted)',
+                  borderRadius: '10px 10px 0 0',
+                  border: statsActiveTab === 'kpis' ? 'none' : '1px solid var(--border)',
+                  borderBottom: 'none',
+                  backgroundColor: statsActiveTab === 'kpis' ? '#059669' : 'var(--background)',
+                  color: statsActiveTab === 'kpis' ? '#fff' : 'var(--text-main)',
                   fontWeight: 'bold',
                   cursor: 'pointer',
                   display: 'flex',
@@ -7975,10 +7980,11 @@ export default function OrdersListPage() {
                 onClick={() => setStatsActiveTab('products')}
                 style={{
                   padding: '0.6rem 1.2rem',
-                  borderRadius: '8px 8px 0 0',
-                  border: 'none',
-                  backgroundColor: statsActiveTab === 'products' ? '#3b82f6' : 'rgba(255,255,255,0.05)',
-                  color: statsActiveTab === 'products' ? '#fff' : 'var(--text-muted)',
+                  borderRadius: '10px 10px 0 0',
+                  border: statsActiveTab === 'products' ? 'none' : '1px solid var(--border)',
+                  borderBottom: 'none',
+                  backgroundColor: statsActiveTab === 'products' ? 'var(--primary)' : 'var(--background)',
+                  color: statsActiveTab === 'products' ? '#fff' : 'var(--text-main)',
                   fontWeight: 'bold',
                   cursor: 'pointer',
                   display: 'flex',
@@ -7994,10 +8000,11 @@ export default function OrdersListPage() {
                 onClick={() => setStatsActiveTab('pages')}
                 style={{
                   padding: '0.6rem 1.2rem',
-                  borderRadius: '8px 8px 0 0',
-                  border: 'none',
-                  backgroundColor: statsActiveTab === 'pages' ? '#3b82f6' : 'rgba(255,255,255,0.05)',
-                  color: statsActiveTab === 'pages' ? '#fff' : 'var(--text-muted)',
+                  borderRadius: '10px 10px 0 0',
+                  border: statsActiveTab === 'pages' ? 'none' : '1px solid var(--border)',
+                  borderBottom: 'none',
+                  backgroundColor: statsActiveTab === 'pages' ? 'var(--primary)' : 'var(--background)',
+                  color: statsActiveTab === 'pages' ? '#fff' : 'var(--text-main)',
                   fontWeight: 'bold',
                   cursor: 'pointer',
                   display: 'flex',
@@ -8013,10 +8020,11 @@ export default function OrdersListPage() {
                 onClick={() => setStatsActiveTab('mainCat')}
                 style={{
                   padding: '0.6rem 1.2rem',
-                  borderRadius: '8px 8px 0 0',
-                  border: 'none',
-                  backgroundColor: statsActiveTab === 'mainCat' ? '#3b82f6' : 'rgba(255,255,255,0.05)',
-                  color: statsActiveTab === 'mainCat' ? '#fff' : 'var(--text-muted)',
+                  borderRadius: '10px 10px 0 0',
+                  border: statsActiveTab === 'mainCat' ? 'none' : '1px solid var(--border)',
+                  borderBottom: 'none',
+                  backgroundColor: statsActiveTab === 'mainCat' ? 'var(--primary)' : 'var(--background)',
+                  color: statsActiveTab === 'mainCat' ? '#fff' : 'var(--text-main)',
                   fontWeight: 'bold',
                   cursor: 'pointer',
                   display: 'flex',
@@ -8032,10 +8040,11 @@ export default function OrdersListPage() {
                 onClick={() => setStatsActiveTab('subCat')}
                 style={{
                   padding: '0.6rem 1.2rem',
-                  borderRadius: '8px 8px 0 0',
-                  border: 'none',
-                  backgroundColor: statsActiveTab === 'subCat' ? '#3b82f6' : 'rgba(255,255,255,0.05)',
-                  color: statsActiveTab === 'subCat' ? '#fff' : 'var(--text-muted)',
+                  borderRadius: '10px 10px 0 0',
+                  border: statsActiveTab === 'subCat' ? 'none' : '1px solid var(--border)',
+                  borderBottom: 'none',
+                  backgroundColor: statsActiveTab === 'subCat' ? 'var(--primary)' : 'var(--background)',
+                  color: statsActiveTab === 'subCat' ? '#fff' : 'var(--text-main)',
                   fontWeight: 'bold',
                   cursor: 'pointer',
                   display: 'flex',
@@ -8050,9 +8059,9 @@ export default function OrdersListPage() {
             </div>
 
             <div className={styles.modalBody} style={{ padding: '1.5rem', overflowY: 'auto', flex: 1 }}>
-              <div style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.2)', padding: '0.8rem 1rem', borderRadius: '8px', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                <span style={{ color: '#60a5fa', fontSize: '0.9rem' }}>
-                  💡 <strong>ملاحظة:</strong> اضغط على زر <strong>[تصفية وعرض الطلبات 🔍]</strong> أمام أي عنصر لفلترة جدول الطلبات الرئيسي وعرض طلبات هذا العنصر فقط!
+              <div style={{ backgroundColor: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.25)', padding: '0.85rem 1.1rem', borderRadius: '10px', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <span style={{ color: 'var(--text-main)', fontSize: '0.9rem', fontWeight: 600 }}>
+                  💡 <strong>ملاحظة:</strong> اضغط على زر <strong style={{ color: 'var(--primary)' }}>[تصفية وعرض الطلبات 🔍]</strong> أمام أي عنصر لفلترة جدول الطلبات الرئيسي وعرض طلبات هذا العنصر فقط!
                 </span>
                 <button
                   onClick={exportStatsToExcel}
@@ -8060,8 +8069,8 @@ export default function OrdersListPage() {
                     backgroundColor: 'var(--primary)',
                     color: '#fff',
                     border: 'none',
-                    padding: '0.4rem 0.8rem',
-                    borderRadius: '6px',
+                    padding: '0.45rem 0.9rem',
+                    borderRadius: '8px',
                     fontWeight: 'bold',
                     cursor: 'pointer',
                     display: 'flex',
@@ -8078,92 +8087,92 @@ export default function OrdersListPage() {
               {statsActiveTab === 'kpis' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
                   {/* Progress Bar */}
-                  <div style={{ backgroundColor: 'var(--surface)', padding: '1.2rem', borderRadius: '10px', border: '1px solid var(--border)' }}>
-                    <h3 style={{ margin: '0 0 0.8rem 0', fontSize: '1.1rem', color: '#fff', display: 'flex', justifyContent: 'space-between' }}>
+                  <div style={{ backgroundColor: 'var(--background)', padding: '1.2rem', borderRadius: '12px', border: '1.5px solid var(--border)' }}>
+                    <h3 style={{ margin: '0 0 0.8rem 0', fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span>📊 التوزيع النسبي لحالات الطلبات</span>
-                      <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>إجمالي: {statsData.totalOrdersCount} طلب</span>
+                      <span style={{ fontSize: '0.92rem', color: 'var(--text-muted)', fontWeight: 700 }}>إجمالي: <strong style={{ color: 'var(--text-main)' }}>{statsData.totalOrdersCount}</strong> طلب</span>
                     </h3>
-                    <div style={{ width: '100%', height: '24px', backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: '12px', overflow: 'hidden', display: 'flex', margin: '0.8rem 0' }}>
+                    <div style={{ width: '100%', height: '24px', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', overflow: 'hidden', display: 'flex', margin: '0.8rem 0' }}>
                       {Number(statsData.deliveredPct) > 0 && (
                         <div style={{ width: `${statsData.deliveredPct}%`, backgroundColor: 'var(--primary)', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الواصل: ${statsData.deliveredPct}%`}>
                           {Number(statsData.deliveredPct) >= 8 ? `${statsData.deliveredPct}%` : ''}
                         </div>
                       )}
                       {Number(statsData.inProgressPct) > 0 && (
-                        <div style={{ width: `${statsData.inProgressPct}%`, backgroundColor: '#3b82f6', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`قيد التوصيل: ${statsData.inProgressPct}%`}>
+                        <div style={{ width: `${statsData.inProgressPct}%`, backgroundColor: '#2563eb', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`قيد التوصيل: ${statsData.inProgressPct}%`}>
                           {Number(statsData.inProgressPct) >= 8 ? `${statsData.inProgressPct}%` : ''}
                         </div>
                       )}
                       {Number(statsData.returnedPct) > 0 && (
-                        <div style={{ width: `${statsData.returnedPct}%`, backgroundColor: '#f97316', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الراجع: ${statsData.returnedPct}%`}>
+                        <div style={{ width: `${statsData.returnedPct}%`, backgroundColor: '#ea580c', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الراجع: ${statsData.returnedPct}%`}>
                           {Number(statsData.returnedPct) >= 8 ? `${statsData.returnedPct}%` : ''}
                         </div>
                       )}
                       {Number(statsData.cancelledPct) > 0 && (
-                        <div style={{ width: `${statsData.cancelledPct}%`, backgroundColor: '#ef4444', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الملغي: ${statsData.cancelledPct}%`}>
+                        <div style={{ width: `${statsData.cancelledPct}%`, backgroundColor: '#dc2626', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '0.8rem', transition: 'width 0.3s ease' }} title={`الملغي: ${statsData.cancelledPct}%`}>
                           {Number(statsData.cancelledPct) >= 8 ? `${statsData.cancelledPct}%` : ''}
                         </div>
                       )}
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-around', flexWrap: 'wrap', gap: '0.5rem', marginTop: '1rem', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-around', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1rem', fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-main)' }}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: 'var(--primary)', display: 'inline-block' }}></span> واصل ومكتمل ({statsData.deliveredPct}%)</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#3b82f6', display: 'inline-block' }}></span> قيد التوصيل / التجهيز ({statsData.inProgressPct}%)</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#f97316', display: 'inline-block' }}></span> راجعات ({statsData.returnedPct}%)</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#ef4444', display: 'inline-block' }}></span> ملغي ({statsData.cancelledPct}%)</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#2563eb', display: 'inline-block' }}></span> قيد التوصيل / التجهيز ({statsData.inProgressPct}%)</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#ea580c', display: 'inline-block' }}></span> راجعات ({statsData.returnedPct}%)</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><span style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#dc2626', display: 'inline-block' }}></span> ملغي ({statsData.cancelledPct}%)</span>
                     </div>
                   </div>
 
                   {/* KPI Cards Grid */}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
                     {/* Delivered Card */}
-                    <div style={{ backgroundColor: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '1.2rem', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ backgroundColor: 'rgba(16, 185, 129, 0.1)', border: '1.5px solid rgba(16, 185, 129, 0.35)', padding: '1.2rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ color: '#10b981', fontWeight: 'bold', fontSize: '1.05rem' }}>🟢 الطلبات الواصلة والمكتملة</span>
-                        <span style={{ backgroundColor: 'var(--primary)', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.deliveredPct}%</span>
+                        <span style={{ color: '#059669', fontWeight: 800, fontSize: '1.05rem' }}>🟢 الطلبات الواصلة والمكتملة</span>
+                        <span style={{ backgroundColor: 'var(--primary)', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.65rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.deliveredPct}%</span>
                       </div>
-                      <div style={{ fontSize: '1.8rem', fontWeight: 'bold', color: '#fff', margin: '0.4rem 0' }}>{statsData.deliveredCount} <span style={{ fontSize: '1rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>طلب</span></div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(16, 185, 129, 0.2)', paddingTop: '0.6rem' }}>
-                        <span>عدد القطع: <strong>{statsData.deliveredQty}</strong></span>
-                        <span>المبلغ: <strong style={{ color: '#10b981' }}>{statsData.deliveredAmount.toLocaleString()} دينار</strong></span>
+                      <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--text-main)', margin: '0.4rem 0' }}>{statsData.deliveredCount} <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)' }}>طلب</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(16, 185, 129, 0.25)', paddingTop: '0.6rem' }}>
+                        <span>عدد القطع: <strong style={{ color: 'var(--text-main)' }}>{statsData.deliveredQty}</strong></span>
+                        <span>المبلغ: <strong style={{ color: '#059669' }}>{statsData.deliveredAmount.toLocaleString()} دينار</strong></span>
                       </div>
                     </div>
 
                     {/* Returned Card */}
-                    <div style={{ backgroundColor: 'rgba(249, 115, 22, 0.1)', border: '1px solid rgba(249, 115, 22, 0.3)', padding: '1.2rem', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ backgroundColor: 'rgba(249, 115, 22, 0.1)', border: '1.5px solid rgba(249, 115, 22, 0.35)', padding: '1.2rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ color: '#f97316', fontWeight: 'bold', fontSize: '1.05rem' }}>🟠 الطلبات الراجعة</span>
-                        <span style={{ backgroundColor: '#f97316', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.returnedPct}%</span>
+                        <span style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.05rem' }}>🟠 الطلبات الراجعة</span>
+                        <span style={{ backgroundColor: '#ea580c', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.65rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.returnedPct}%</span>
                       </div>
-                      <div style={{ fontSize: '1.8rem', fontWeight: 'bold', color: '#fff', margin: '0.4rem 0' }}>{statsData.returnedCount} <span style={{ fontSize: '1rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>طلب</span></div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(249, 115, 22, 0.2)', paddingTop: '0.6rem' }}>
-                        <span>عدد القطع: <strong>{statsData.returnedQty}</strong></span>
-                        <span>المبلغ: <strong style={{ color: '#f97316' }}>{statsData.returnedAmount.toLocaleString()} دينار</strong></span>
+                      <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--text-main)', margin: '0.4rem 0' }}>{statsData.returnedCount} <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)' }}>طلب</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(249, 115, 22, 0.25)', paddingTop: '0.6rem' }}>
+                        <span>عدد القطع: <strong style={{ color: 'var(--text-main)' }}>{statsData.returnedQty}</strong></span>
+                        <span>المبلغ: <strong style={{ color: '#ea580c' }}>{statsData.returnedAmount.toLocaleString()} دينار</strong></span>
                       </div>
                     </div>
 
                     {/* In Progress Card */}
-                    <div style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '1.2rem', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', border: '1.5px solid rgba(59, 130, 246, 0.35)', padding: '1.2rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ color: '#60a5fa', fontWeight: 'bold', fontSize: '1.05rem' }}>⏳ قيد التوصيل والتجهيز</span>
-                        <span style={{ backgroundColor: '#3b82f6', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.inProgressPct}%</span>
+                        <span style={{ color: '#2563eb', fontWeight: 800, fontSize: '1.05rem' }}>⏳ قيد التوصيل والتجهيز</span>
+                        <span style={{ backgroundColor: '#2563eb', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.65rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.inProgressPct}%</span>
                       </div>
-                      <div style={{ fontSize: '1.8rem', fontWeight: 'bold', color: '#fff', margin: '0.4rem 0' }}>{statsData.inProgressCount} <span style={{ fontSize: '1rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>طلب</span></div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(59, 130, 246, 0.2)', paddingTop: '0.6rem' }}>
-                        <span>عدد القطع: <strong>{statsData.inProgressQty}</strong></span>
-                        <span>المبلغ: <strong style={{ color: '#60a5fa' }}>{statsData.inProgressAmount.toLocaleString()} دينار</strong></span>
+                      <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--text-main)', margin: '0.4rem 0' }}>{statsData.inProgressCount} <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)' }}>طلب</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(59, 130, 246, 0.25)', paddingTop: '0.6rem' }}>
+                        <span>عدد القطع: <strong style={{ color: 'var(--text-main)' }}>{statsData.inProgressQty}</strong></span>
+                        <span>المبلغ: <strong style={{ color: '#2563eb' }}>{statsData.inProgressAmount.toLocaleString()} دينار</strong></span>
                       </div>
                     </div>
 
                     {/* Cancelled Card */}
-                    <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '1.2rem', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1.5px solid rgba(239, 68, 68, 0.35)', padding: '1.2rem', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ color: '#ef4444', fontWeight: 'bold', fontSize: '1.05rem' }}>🔴 الطلبات الملغاة</span>
-                        <span style={{ backgroundColor: '#ef4444', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.cancelledPct}%</span>
+                        <span style={{ color: '#dc2626', fontWeight: 800, fontSize: '1.05rem' }}>🔴 الطلبات الملغاة</span>
+                        <span style={{ backgroundColor: '#dc2626', color: '#fff', fontWeight: 'bold', padding: '0.2rem 0.65rem', borderRadius: '20px', fontSize: '0.85rem' }}>{statsData.cancelledPct}%</span>
                       </div>
-                      <div style={{ fontSize: '1.8rem', fontWeight: 'bold', color: '#fff', margin: '0.4rem 0' }}>{statsData.cancelledCount} <span style={{ fontSize: '1rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>طلب</span></div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(239, 68, 68, 0.2)', paddingTop: '0.6rem' }}>
-                        <span>عدد القطع: <strong>{statsData.cancelledQty}</strong></span>
-                        <span>المبلغ: <strong style={{ color: '#ef4444' }}>{statsData.cancelledAmount.toLocaleString()} دينار</strong></span>
+                      <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--text-main)', margin: '0.4rem 0' }}>{statsData.cancelledCount} <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-muted)' }}>طلب</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-muted)', borderTop: '1px solid rgba(239, 68, 68, 0.25)', paddingTop: '0.6rem' }}>
+                        <span>عدد القطع: <strong style={{ color: 'var(--text-main)' }}>{statsData.cancelledQty}</strong></span>
+                        <span>المبلغ: <strong style={{ color: '#dc2626' }}>{statsData.cancelledAmount.toLocaleString()} دينار</strong></span>
                       </div>
                     </div>
                   </div>
@@ -8180,21 +8189,21 @@ export default function OrdersListPage() {
                       return (
                         <div key={idx} style={{
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          padding: '0.8rem 1rem', backgroundColor: isFiltered ? 'rgba(59, 130, 246, 0.2)' : 'var(--surface)',
-                          border: isFiltered ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.05)', borderRadius: '8px',
+                          padding: '0.85rem 1.1rem', backgroundColor: isFiltered ? 'rgba(139, 92, 246, 0.14)' : 'var(--background)',
+                          border: isFiltered ? '1.5px solid var(--primary)' : '1px solid var(--border)', borderRadius: '10px',
                           flexWrap: 'wrap', gap: '0.8rem'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#2a2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
+                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
                             <div>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', color: '#fff' }}>{prod.name}</div>
-                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>موجود في <strong>{prod.orderCount}</strong> طلب</div>
+                              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-main)' }}>{prod.name}</div>
+                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>موجود في <strong style={{ color: 'var(--text-main)' }}>{prod.orderCount}</strong> طلب</div>
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '1.2rem' }}>
                             <div style={{ textAlign: 'left' }}>
-                              <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#10b981' }}>{prod.quantity} <span style={{ fontSize: '0.8rem' }}>قطعة</span></div>
-                              {prod.amount > 0 && <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{prod.amount.toLocaleString()} دينار</div>}
+                              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#059669' }}>{prod.quantity} <span style={{ fontSize: '0.8rem' }}>قطعة</span></div>
+                              {prod.amount > 0 && <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', fontWeight: 600 }}>{prod.amount.toLocaleString()} دينار</div>}
                             </div>
                             <button
                               onClick={() => {
@@ -8211,8 +8220,8 @@ export default function OrdersListPage() {
                                 setShowStatsModal(false);
                               }}
                               style={{
-                                backgroundColor: isFiltered ? '#ef4444' : '#3b82f6', color: '#fff', border: 'none',
-                                padding: '0.5rem 1rem', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
+                                backgroundColor: isFiltered ? '#dc2626' : 'var(--primary)', color: '#fff', border: 'none',
+                                padding: '0.5rem 1rem', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
                               }}
                             >
                               {isFiltered ? 'إلغاء التصفية ✖' : 'تصفية وعرض الطلبات 🔍'}
@@ -8236,21 +8245,21 @@ export default function OrdersListPage() {
                       return (
                         <div key={idx} style={{
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          padding: '0.8rem 1rem', backgroundColor: isFiltered ? 'rgba(59, 130, 246, 0.2)' : 'var(--surface)',
-                          border: isFiltered ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.05)', borderRadius: '8px',
+                          padding: '0.85rem 1.1rem', backgroundColor: isFiltered ? 'rgba(139, 92, 246, 0.14)' : 'var(--background)',
+                          border: isFiltered ? '1.5px solid var(--primary)' : '1px solid var(--border)', borderRadius: '10px',
                           flexWrap: 'wrap', gap: '0.8rem'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#2a2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
+                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
                             <div>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', color: '#fff' }}>🌐 {pg.name}</div>
-                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>النسبة من إجمالي الطلبات: <strong style={{ color: '#60a5fa' }}>{pct}%</strong></div>
+                              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-main)' }}>🌐 {pg.name}</div>
+                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>النسبة من إجمالي الطلبات: <strong style={{ color: '#2563eb' }}>{pct}%</strong></div>
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '1.2rem' }}>
                             <div style={{ textAlign: 'left' }}>
-                              <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#f59e0b' }}>{pg.orderCount} <span style={{ fontSize: '0.8rem' }}>طلب</span></div>
-                              <div style={{ fontSize: '0.85rem', color: '#10b981' }}>{pg.quantity} قطعة</div>
+                              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#d97706' }}>{pg.orderCount} <span style={{ fontSize: '0.8rem' }}>طلب</span></div>
+                              <div style={{ fontSize: '0.85rem', color: '#059669', fontWeight: 700 }}>{pg.quantity} قطعة</div>
                             </div>
                             <button
                               onClick={() => {
@@ -8267,8 +8276,8 @@ export default function OrdersListPage() {
                                 setShowStatsModal(false);
                               }}
                               style={{
-                                backgroundColor: isFiltered ? '#ef4444' : '#3b82f6', color: '#fff', border: 'none',
-                                padding: '0.5rem 1rem', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
+                                backgroundColor: isFiltered ? '#dc2626' : 'var(--primary)', color: '#fff', border: 'none',
+                                padding: '0.5rem 1rem', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
                               }}
                             >
                               {isFiltered ? 'إلغاء التصفية ✖' : 'تصفية وعرض الطلبات 🔍'}
@@ -8292,21 +8301,21 @@ export default function OrdersListPage() {
                       return (
                         <div key={idx} style={{
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          padding: '0.8rem 1rem', backgroundColor: isFiltered ? 'rgba(59, 130, 246, 0.2)' : 'var(--surface)',
-                          border: isFiltered ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.05)', borderRadius: '8px',
+                          padding: '0.85rem 1.1rem', backgroundColor: isFiltered ? 'rgba(139, 92, 246, 0.14)' : 'var(--background)',
+                          border: isFiltered ? '1.5px solid var(--primary)' : '1px solid var(--border)', borderRadius: '10px',
                           flexWrap: 'wrap', gap: '0.8rem'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#2a2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
+                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
                             <div>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', color: '#fff' }}>📁 {mCat.name}</div>
-                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>النسبة من إجمالي الطلبات: <strong style={{ color: '#60a5fa' }}>{pct}%</strong></div>
+                              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-main)' }}>📁 {mCat.name}</div>
+                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>النسبة من إجمالي الطلبات: <strong style={{ color: '#2563eb' }}>{pct}%</strong></div>
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '1.2rem' }}>
                             <div style={{ textAlign: 'left' }}>
-                              <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#f59e0b' }}>{mCat.orderCount} <span style={{ fontSize: '0.8rem' }}>طلب</span></div>
-                              <div style={{ fontSize: '0.85rem', color: '#10b981' }}>{mCat.quantity} قطعة</div>
+                              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#d97706' }}>{mCat.orderCount} <span style={{ fontSize: '0.8rem' }}>طلب</span></div>
+                              <div style={{ fontSize: '0.85rem', color: '#059669', fontWeight: 700 }}>{mCat.quantity} قطعة</div>
                             </div>
                             <button
                               onClick={() => {
@@ -8323,8 +8332,8 @@ export default function OrdersListPage() {
                                 setShowStatsModal(false);
                               }}
                               style={{
-                                backgroundColor: isFiltered ? '#ef4444' : '#3b82f6', color: '#fff', border: 'none',
-                                padding: '0.5rem 1rem', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
+                                backgroundColor: isFiltered ? '#dc2626' : 'var(--primary)', color: '#fff', border: 'none',
+                                padding: '0.5rem 1rem', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
                               }}
                             >
                               {isFiltered ? 'إلغاء التصفية ✖' : 'تصفية وعرض الطلبات 🔍'}
@@ -8347,20 +8356,20 @@ export default function OrdersListPage() {
                       return (
                         <div key={idx} style={{
                           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                          padding: '0.8rem 1rem', backgroundColor: isFiltered ? 'rgba(59, 130, 246, 0.2)' : 'var(--surface)',
-                          border: isFiltered ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.05)', borderRadius: '8px',
+                          padding: '0.85rem 1.1rem', backgroundColor: isFiltered ? 'rgba(139, 92, 246, 0.14)' : 'var(--background)',
+                          border: isFiltered ? '1.5px solid var(--primary)' : '1px solid var(--border)', borderRadius: '10px',
                           flexWrap: 'wrap', gap: '0.8rem'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#2a2d3d', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
+                            <span style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 'bold', color: '#fff' }}>{idx + 1}</span>
                             <div>
-                              <div style={{ fontWeight: 'bold', fontSize: '1.05rem', color: '#fff' }}>📂 {sCat.name}</div>
-                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>موجود في <strong>{sCat.orderCount}</strong> طلب</div>
+                              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-main)' }}>📂 {sCat.name}</div>
+                              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>موجود في <strong style={{ color: 'var(--text-main)' }}>{sCat.orderCount}</strong> طلب</div>
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '1.2rem' }}>
                             <div style={{ textAlign: 'left' }}>
-                              <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#10b981' }}>{sCat.quantity} <span style={{ fontSize: '0.8rem' }}>قطعة</span></div>
+                              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#059669' }}>{sCat.quantity} <span style={{ fontSize: '0.8rem' }}>قطعة</span></div>
                             </div>
                             <button
                               onClick={() => {
@@ -8377,8 +8386,8 @@ export default function OrdersListPage() {
                                 setShowStatsModal(false);
                               }}
                               style={{
-                                backgroundColor: isFiltered ? '#ef4444' : '#3b82f6', color: '#fff', border: 'none',
-                                padding: '0.5rem 1rem', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
+                                backgroundColor: isFiltered ? '#dc2626' : 'var(--primary)', color: '#fff', border: 'none',
+                                padding: '0.5rem 1rem', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem'
                               }}
                             >
                               {isFiltered ? 'إلغاء التصفية ✖' : 'تصفية وعرض الطلبات 🔍'}
