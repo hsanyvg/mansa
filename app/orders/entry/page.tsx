@@ -1685,7 +1685,7 @@ export default function OrderEntryPage() {
                 <span className={styles.statIcon} style={{ background: 'rgba(251, 191, 36, 0.1)' }}>📈</span>
                 <div className={styles.statInfo}>
                   <span className={styles.statLabel}>نسبة الاستلام</span>
-                  <span className={styles.statValue} style={{ color: '#fbbf24' }}>
+                  <span className={styles.statValue} style={{ color: '#d97706' }}>
                     {customerHistory.count > 0 
                       ? Math.round((customerHistory.deliveredCount / customerHistory.count) * 100) 
                       : 0}%
