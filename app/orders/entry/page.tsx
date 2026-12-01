@@ -131,6 +131,7 @@ export default function OrderEntryPage() {
   const [showAiSettings, setShowAiSettings] = useState<boolean>(false);
   const [aiSource, setAiSource] = useState<string>('');
   const [inlineAiText, setInlineAiText] = useState<string>('');
+  const [inlineAiSuccess, setInlineAiSuccess] = useState<boolean>(false);
 
   const [baseProducts, setBaseProducts] = useState<Product[]>([]);
   const [compositeProductsData, setCompositeProductsData] = useState<any[]>([]);
@@ -570,10 +571,7 @@ export default function OrderEntryPage() {
     // ملاحظة: اختيار المنتجات يدوي من قبل المستخدم (بدون إضافة تلقائية من الذكاء)
 
     setShowAiModal(false);
-    setNotificationModal({
-      show: true,
-      message: '✨ تم تعبئة بيانات الزبون بالذكاء الاصطناعي بنجاح! يمكنك الآن اختيار المنتجات يدوياً وتعديل أي حقل.'
-    });
+    setInlineAiSuccess(true);
   };
 
   const handleInlineAiExtract = async () => {
@@ -583,6 +581,7 @@ export default function OrderEntryPage() {
     }
     setIsAiLoading(true);
     setAiError('');
+    setInlineAiSuccess(false);
 
     try {
       const res = await fetch('/api/ai/parse-order', {
@@ -631,10 +630,7 @@ export default function OrderEntryPage() {
           message: `⚠️ تنبيه: ${resJson.aiWarning}\n\n(تمت التعبئة بالمحلل الاحتياطي مؤقتاً، يرجى مراجعة الحقول)`
         });
       } else {
-        setNotificationModal({
-          show: true,
-          message: '✨ تم استخراج بيانات الطلب بالذكاء الاصطناعي (Google Gemini) بنجاح! يمكنك الآن اختيار المنتجات يدوياً وتعديل أي حقل.'
-        });
+        setInlineAiSuccess(true);
       }
     } catch (err: any) {
       setNotificationModal({
@@ -1175,6 +1171,7 @@ export default function OrderEntryPage() {
       });
       setCart([]);
       setSearchQuery('');
+      setInlineAiSuccess(false);
       
     } catch (error) {
       console.error("Error creating order: ", error);
@@ -1330,12 +1327,28 @@ export default function OrderEntryPage() {
           </div>
 
           {/* إدخال طلبات بالذكاء */}
-          <div className={styles.formGroup} style={{ background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.06) 0%, rgba(99, 102, 241, 0.06) 100%)', padding: '0.9rem 1.1rem', borderRadius: '12px', border: '1.5px solid rgba(139, 92, 246, 0.25)', marginBottom: '1.5rem', alignItems: 'flex-start' }}>
-            <label className={styles.label} style={{ color: '#7c3aed', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+          <div
+            className={styles.formGroup}
+            style={{
+              background: inlineAiSuccess
+                ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(5, 150, 105, 0.12) 100%)'
+                : 'linear-gradient(135deg, rgba(139, 92, 246, 0.06) 0%, rgba(99, 102, 241, 0.06) 100%)',
+              padding: '0.9rem 1.1rem',
+              borderRadius: '12px',
+              border: inlineAiSuccess ? '1.5px solid #10b981' : '1.5px solid rgba(139, 92, 246, 0.25)',
+              boxShadow: inlineAiSuccess ? '0 0 18px rgba(16, 185, 129, 0.22)' : 'none',
+              marginBottom: '1.5rem',
+              alignItems: 'flex-start',
+              transition: 'all 0.3s ease'
+            }}
+          >
+            <label className={styles.label} style={{ color: inlineAiSuccess ? '#10b981' : '#7c3aed', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '3px', transition: 'color 0.3s ease' }}>
               <span style={{ fontSize: '0.95rem', fontWeight: '800', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                <span>🤖</span> إدخال بالذكاء
+                <span>{inlineAiSuccess ? '✅' : '🤖'}</span> إدخال بالذكاء
               </span>
-              <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 'normal' }}>(الصق محادثة الزبون)</span>
+              <span style={{ fontSize: '0.74rem', color: inlineAiSuccess ? '#10b981' : 'var(--text-muted)', fontWeight: inlineAiSuccess ? '700' : 'normal' }}>
+                {inlineAiSuccess ? 'تم استخراج الطلب' : '(الصق محادثة الزبون)'}
+              </span>
             </label>
             <div style={{ flex: 1, display: 'flex', gap: '10px', alignItems: 'center' }}>
               <textarea 
@@ -1344,15 +1357,19 @@ export default function OrderEntryPage() {
                 style={{ 
                   minHeight: '55px', 
                   marginBottom: 0, 
-                  background: 'var(--surface)', 
-                  border: '1.5px solid rgba(139, 92, 246, 0.3)', 
+                  background: inlineAiSuccess ? 'rgba(16, 185, 129, 0.08)' : 'var(--surface)', 
+                  border: inlineAiSuccess ? '1.5px solid #10b981' : '1.5px solid rgba(139, 92, 246, 0.3)', 
                   color: 'var(--text-main)', 
                   fontSize: '0.9rem',
-                  borderRadius: '8px'
+                  borderRadius: '8px',
+                  transition: 'all 0.3s ease'
                 }}
-                placeholder="الصق نص محادثة الزبون من الواتساب هنا، واضغط Enter أو زر الاستخراج لتعبئة الحقول أدناه تلقائياً..."
+                placeholder={inlineAiSuccess ? '✅ تم تعبئة بيانات الطلب بنجاح! الصق طلباً جديداً هنا متى شئت...' : 'الصق نص محادثة الزبون من الواتساب هنا، واضغط Enter أو زر الاستخراج لتعبئة الحقول أدناه تلقائياً...'}
                 value={inlineAiText}
-                onChange={(e) => setInlineAiText(e.target.value)}
+                onChange={(e) => {
+                  setInlineAiText(e.target.value);
+                  if (inlineAiSuccess) setInlineAiSuccess(false);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
@@ -1366,9 +1383,27 @@ export default function OrderEntryPage() {
                 onClick={handleInlineAiExtract}
                 style={{
                   padding: '0.75rem 1.25rem',
-                  background: (!inlineAiText.trim() || isAiLoading) ? 'var(--surface-hover)' : 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #7c3aed 100%)',
-                  color: (!inlineAiText.trim() || isAiLoading) ? 'var(--text-muted)' : '#ffffff',
-                  border: (!inlineAiText.trim() || isAiLoading) ? '1px solid var(--border)' : 'none',
+                  background: isAiLoading
+                    ? 'var(--surface-hover)'
+                    : inlineAiText.trim()
+                      ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #7c3aed 100%)'
+                      : inlineAiSuccess
+                        ? 'rgba(16, 185, 129, 0.18)'
+                        : 'var(--surface-hover)',
+                  color: isAiLoading
+                    ? 'var(--text-muted)'
+                    : inlineAiText.trim()
+                      ? '#ffffff'
+                      : inlineAiSuccess
+                        ? '#10b981'
+                        : 'var(--text-muted)',
+                  border: isAiLoading
+                    ? '1px solid var(--border)'
+                    : inlineAiText.trim()
+                      ? 'none'
+                      : inlineAiSuccess
+                        ? '1px solid rgba(16, 185, 129, 0.5)'
+                        : '1px solid var(--border)',
                   borderRadius: '8px',
                   fontWeight: 'bold',
                   fontSize: '0.9rem',
@@ -1379,10 +1414,10 @@ export default function OrderEntryPage() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
-                  transition: 'all 0.2s'
+                  transition: 'all 0.25s'
                 }}
               >
-                {isAiLoading ? '⏳ جاري الاستخراج...' : '⚡ استخراج وتعبئة'}
+                {isAiLoading ? '⏳ جاري الاستخراج...' : (inlineAiSuccess && !inlineAiText.trim() ? '✅ تم الاستخراج' : '⚡ استخراج وتعبئة')}
               </button>
             </div>
           </div>
