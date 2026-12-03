@@ -269,7 +269,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: 'الرجاء كتابة سؤالك' }, { status: 400 });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
     if (!apiKey) {
       return NextResponse.json({ ok: false, error: 'مفتاح Gemini API غير معرف في السيرفر' }, { status: 500 });
     }

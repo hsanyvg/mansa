@@ -65,14 +65,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'يرجى إرسال نص المحادثة أو الطلب.' }, { status: 400 });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
     let rawReply = '';
     let parsedData: any = null;
     let usedModel = '';
     let lastAiError = '';
 
     if (!apiKey) {
-      lastAiError = 'مفتاح GEMINI_API_KEY غير موجود في ملف .env.local';
+      lastAiError = 'مفتاح GEMINI_API_KEY غير معرف في إعدادات السيرفر';
     } else {
       try {
         const genAI = new GoogleGenerativeAI(apiKey);
@@ -159,14 +159,15 @@ export async function POST(req: NextRequest) {
 
     let aiWarning = '';
     if (!rawReply) {
+      const keyHint = apiKey ? ` (${apiKey.slice(0, 6)}... | ${apiKey.length} حرف)` : '';
       if (lastAiError.includes('402') || lastAiError.includes('prepayment credits')) {
         aiWarning = 'ذكاء Google Gemini متوقف حالياً لأن رصيد المشروع المسبق منتهي (خطأ 402). يرجى إنشاء مفتاح جديد في مشروع مجاني أو شحن الرصيد في Google AI Studio.';
       } else if (lastAiError.includes('429') || lastAiError.includes('quota')) {
         aiWarning = 'تم الوصول للحد الأقصى المؤقت لطلبات Google Gemini (خطأ 429).';
       } else if (lastAiError.includes('API_KEY_INVALID') || lastAiError.includes('400') || lastAiError.includes('403')) {
-        aiWarning = 'مفتاح Google Gemini API غير صالح أو غير مفعل.';
+        aiWarning = `مفتاح Google Gemini API غير صالح أو مرفوض من جوجل${keyHint}: ${lastAiError.replace(/https?:\/\/\S+/g, '').slice(0, 140)}`;
       } else if (lastAiError) {
-        aiWarning = `تعذر الاتصال بـ Google Gemini: ${lastAiError.slice(0, 140)}`;
+        aiWarning = `تعذر الاتصال بـ Google Gemini${keyHint}: ${lastAiError.replace(/https?:\/\/\S+/g, '').slice(0, 140)}`;
       }
     }
 
