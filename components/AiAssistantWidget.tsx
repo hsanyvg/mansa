@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { auth } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 
 interface Message {
   id: string;
@@ -9,6 +10,15 @@ interface Message {
   text: string;
   timestamp: string;
 }
+
+const DEFAULT_QUICK_PROMPTS = [
+  '📊 شكد طلعنه البارحه؟',
+  '📈 شكد مبيعاتنا اليوم ونسبة الاستلام؟',
+  '📦 يا مواد قربت تخلص من المخزن؟',
+  '⚠️ كم طلب راجع عدنا؟'
+];
+
+const QUICK_PROMPTS_STORAGE_KEY = 'mansa_ai_quick_prompts';
 
 const DEFAULT_WIDTH = 390;
 const DEFAULT_HEIGHT = 550;
@@ -28,6 +38,78 @@ export default function AiAssistantWidget() {
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Customizable Quick Prompts state
+  const [quickPrompts, setQuickPrompts] = useState<string[]>(DEFAULT_QUICK_PROMPTS);
+  const [isEditingPrompts, setIsEditingPrompts] = useState(false);
+  const [newPromptText, setNewPromptText] = useState('');
+
+  // Load saved quick prompts from localStorage & Firestore
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(QUICK_PROMPTS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setQuickPrompts(parsed.filter((p: any) => typeof p === 'string' && p.trim()));
+        }
+      }
+    } catch (e) {
+      console.warn('Quick prompts localStorage error:', e);
+    }
+
+    const uid = auth.currentUser?.uid;
+    if (uid) {
+      getDoc(doc(db, 'users', uid, 'settings', 'ai_quick_prompts'))
+        .then(snap => {
+          if (snap.exists()) {
+            const data = snap.data();
+            if (Array.isArray(data?.prompts) && data.prompts.length > 0) {
+              setQuickPrompts(data.prompts);
+              try {
+                localStorage.setItem(QUICK_PROMPTS_STORAGE_KEY, JSON.stringify(data.prompts));
+              } catch {}
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isOpen]);
+
+  const persistPrompts = useCallback((updated: string[]) => {
+    setQuickPrompts(updated);
+    try {
+      localStorage.setItem(QUICK_PROMPTS_STORAGE_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.warn('Failed to save quick prompts locally:', e);
+    }
+    const uid = auth.currentUser?.uid;
+    if (uid) {
+      setDoc(doc(db, 'users', uid, 'settings', 'ai_quick_prompts'), { prompts: updated }, { merge: true }).catch(() => {});
+    }
+  }, []);
+
+  const handleUpdatePrompt = (index: number, value: string) => {
+    const next = [...quickPrompts];
+    next[index] = value;
+    persistPrompts(next);
+  };
+
+  const handleDeletePrompt = (index: number) => {
+    const next = quickPrompts.filter((_, i) => i !== index);
+    persistPrompts(next);
+  };
+
+  const handleAddPrompt = () => {
+    const trimmed = newPromptText.trim();
+    if (!trimmed) return;
+    persistPrompts([...quickPrompts, trimmed]);
+    setNewPromptText('');
+  };
+
+  const handleResetPrompts = () => {
+    persistPrompts(DEFAULT_QUICK_PROMPTS);
+  };
 
   // Resizing state
   const [size, setSize] = useState<{ width: number; height: number }>({
@@ -220,13 +302,6 @@ export default function AiAssistantWidget() {
       setIsLoading(false);
     }
   };
-
-  const quickPrompts = [
-    '📊 شكد مبيعاتنا ونسبة الاستلام؟',
-    '🔍 وين صار طلب مصعب؟',
-    '📦 يا مواد قربت تخلص من المخزن؟',
-    '⚠️ كم طلب راجع عدنا؟'
-  ];
 
   // Dynamic font scale based on window width (smooth & reasonable scaling - تكبير هادئ وبالمعقول)
   // Base: 390px -> scale 1.0 (fontSize ~0.88rem / 14px)
@@ -429,39 +504,234 @@ export default function AiAssistantWidget() {
             </div>
           </div>
 
-          {/* Quick Prompts Bar */}
+          {/* Quick Prompts Bar + Edit Pencil */}
           <div
             style={{
               padding: `${(0.5 * fontScale).toFixed(2)}rem ${(0.75 * fontScale).toFixed(2)}rem`,
               background: 'rgba(0, 0, 0, 0.3)',
-              borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
+              borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
               display: 'flex',
-              gap: '6px',
-              overflowX: 'auto',
-              whiteSpace: 'nowrap'
+              alignItems: 'center',
+              gap: '8px'
             }}
           >
-            {quickPrompts.map((prompt, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => handleSend(prompt)}
-                disabled={isLoading}
-                style={{
-                  padding: `${(4 * fontScale).toFixed(0)}px ${(10 * fontScale).toFixed(0)}px`,
-                  background: 'rgba(139, 92, 246, 0.12)',
-                  border: '1px solid rgba(139, 92, 246, 0.25)',
-                  borderRadius: '20px',
-                  color: '#c4b5fd',
-                  fontSize: `${(0.75 * Math.min(1.12, fontScale)).toFixed(2)}rem`,
-                  cursor: isLoading ? 'not-allowed' : 'pointer',
-                  flexShrink: 0
-                }}
-              >
-                {prompt}
-              </button>
-            ))}
+            {/* Pencil Toggle Button */}
+            <button
+              type="button"
+              onClick={() => setIsEditingPrompts(prev => !prev)}
+              title={isEditingPrompts ? 'إغلاق تعديل الأسئلة' : 'تعديل أو إضافة الأسئلة السريعة'}
+              style={{
+                width: `${(28 * fontScale).toFixed(0)}px`,
+                height: `${(28 * fontScale).toFixed(0)}px`,
+                borderRadius: '50%',
+                border: isEditingPrompts
+                  ? '1px solid #10b981'
+                  : '1px solid rgba(139, 92, 246, 0.4)',
+                background: isEditingPrompts
+                  ? 'rgba(16, 185, 129, 0.22)'
+                  : 'rgba(139, 92, 246, 0.16)',
+                color: isEditingPrompts ? '#34d399' : '#c4b5fd',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                fontSize: `${(0.82 * Math.min(1.12, fontScale)).toFixed(2)}rem`,
+                transition: 'all 0.2s ease'
+              }}
+            >
+              {isEditingPrompts ? '✓' : '✏️'}
+            </button>
+
+            {/* Scrollable Prompts Pills */}
+            <div
+              style={{
+                display: 'flex',
+                gap: '6px',
+                overflowX: 'auto',
+                whiteSpace: 'nowrap',
+                flex: 1,
+                alignItems: 'center'
+              }}
+            >
+              {quickPrompts.length === 0 ? (
+                <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+                  لا توجد أسئلة ثابتة — اضغط على القلم ✏️ لإضافة أسئلتك
+                </span>
+              ) : (
+                quickPrompts.map((prompt, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => {
+                      if (isEditingPrompts) return;
+                      handleSend(prompt);
+                    }}
+                    disabled={isLoading || isEditingPrompts}
+                    style={{
+                      padding: `${(4 * fontScale).toFixed(0)}px ${(10 * fontScale).toFixed(0)}px`,
+                      background: 'rgba(139, 92, 246, 0.12)',
+                      border: '1px solid rgba(139, 92, 246, 0.25)',
+                      borderRadius: '20px',
+                      color: '#c4b5fd',
+                      fontSize: `${(0.75 * Math.min(1.12, fontScale)).toFixed(2)}rem`,
+                      cursor: isLoading || isEditingPrompts ? 'default' : 'pointer',
+                      opacity: isEditingPrompts ? 0.65 : 1,
+                      flexShrink: 0
+                    }}
+                  >
+                    {prompt}
+                  </button>
+                ))
+              )}
+            </div>
           </div>
+
+          {/* Quick Prompts Editor Drawer */}
+          {isEditingPrompts && (
+            <div
+              style={{
+                background: 'rgba(15, 23, 42, 0.98)',
+                borderBottom: '1px solid rgba(139, 92, 246, 0.35)',
+                padding: '0.85rem 1rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.6rem',
+                maxHeight: '240px',
+                overflowY: 'auto'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#e2e8f0' }}>
+                  ✏️ تعديل وإضافة الأسئلة السريعة
+                </span>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={handleResetPrompts}
+                    style={{
+                      background: 'rgba(255, 255, 255, 0.06)',
+                      border: '1px solid rgba(255, 255, 255, 0.12)',
+                      color: '#94a3b8',
+                      borderRadius: '6px',
+                      padding: '3px 8px',
+                      fontSize: '0.72rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    استعادة الافتراضي
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingPrompts(false)}
+                    style={{
+                      background: 'rgba(16, 185, 129, 0.2)',
+                      border: '1px solid rgba(16, 185, 129, 0.4)',
+                      color: '#34d399',
+                      borderRadius: '6px',
+                      padding: '3px 10px',
+                      fontSize: '0.74rem',
+                      fontWeight: 'bold',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    ✓ تم
+                  </button>
+                </div>
+              </div>
+
+              {/* Existing Editable Prompts */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {quickPrompts.map((prompt, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      value={prompt}
+                      onChange={(e) => handleUpdatePrompt(idx, e.target.value)}
+                      placeholder="اكتب السؤال..."
+                      style={{
+                        flex: 1,
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(139, 92, 246, 0.3)',
+                        background: 'rgba(30, 41, 59, 0.85)',
+                        color: '#fff',
+                        fontSize: '0.82rem',
+                        outline: 'none'
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePrompt(idx)}
+                      title="حذف السؤال"
+                      style={{
+                        background: 'rgba(239, 68, 68, 0.15)',
+                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                        color: '#f87171',
+                        borderRadius: '8px',
+                        width: '30px',
+                        height: '30px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        fontSize: '0.82rem',
+                        flexShrink: 0
+                      }}
+                    >
+                      🗑️
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Add New Prompt Row */}
+              <div style={{ display: 'flex', gap: '6px', marginTop: '2px', paddingTop: '6px', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
+                <input
+                  type="text"
+                  value={newPromptText}
+                  onChange={(e) => setNewPromptText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddPrompt();
+                    }
+                  }}
+                  placeholder="أضف سؤالاً جديداً (مثلاً: شكد طلعنه اليوم؟)..."
+                  style={{
+                    flex: 1,
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(16, 185, 129, 0.35)',
+                    background: 'rgba(30, 41, 59, 0.9)',
+                    color: '#fff',
+                    fontSize: '0.82rem',
+                    outline: 'none'
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddPrompt}
+                  disabled={!newPromptText.trim()}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: newPromptText.trim()
+                      ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)'
+                      : 'rgba(255, 255, 255, 0.08)',
+                    color: newPromptText.trim() ? '#fff' : '#64748b',
+                    fontWeight: 'bold',
+                    fontSize: '0.8rem',
+                    cursor: newPromptText.trim() ? 'pointer' : 'not-allowed',
+                    flexShrink: 0
+                  }}
+                >
+                  + إضافة
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Messages Area */}
           <div
