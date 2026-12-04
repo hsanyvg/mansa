@@ -56,13 +56,23 @@ const GOV_KEYWORDS: { gov: string; kws: string[] }[] = [
   { gov: 'كربلاء', kws: ['كربلاء', 'كربلا', 'طويريج', 'الهندية', 'عين التمر', 'الحر'] }
 ];
 
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+};
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { text } = body;
 
     if (!text || typeof text !== 'string' || !text.trim()) {
-      return NextResponse.json({ error: 'يرجى إرسال نص المحادثة أو الطلب.' }, { status: 400 });
+      return NextResponse.json({ error: 'يرجى إرسال نص المحادثة أو الطلب.' }, { status: 400, headers: CORS_HEADERS });
     }
 
     const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
@@ -177,13 +187,13 @@ export async function POST(req: NextRequest) {
       source: rawReply ? 'google_gemini_ai' : 'local_ai_parser',
       model: usedModel || undefined,
       aiWarning: aiWarning || undefined
-    });
+    }, { headers: CORS_HEADERS });
 
   } catch (error: any) {
     console.error('AI Order Parse Error:', error);
     return NextResponse.json({
       error: error?.message || 'حدث خطأ أثناء معالجة الطلب بالذكاء الاصطناعي'
-    }, { status: 500 });
+    }, { status: 500, headers: CORS_HEADERS });
   }
 }
 

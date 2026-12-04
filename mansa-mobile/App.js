@@ -1111,6 +1111,14 @@ export default function App() {
   const [fbLoginId, setFbLoginId] = useState('');
   const [cart, setCart] = useState([]);
   const [customTotalAmount, setCustomTotalAmount] = useState(null);
+
+  // AI Order Entry State (connected to live Mansa server)
+  const AI_PARSE_API_URL = 'https://tajertechsxll.netlify.app/api/ai/parse-order';
+  const [aiOrderText, setAiOrderText] = useState('');
+  const [isAiParsing, setIsAiParsing] = useState(false);
+  const [aiParseSuccess, setAiParseSuccess] = useState(false);
+  const [aiExtractedPrice, setAiExtractedPrice] = useState(null);
+  const [aiStatusHint, setAiStatusHint] = useState('');
   const [ordersFilter, setOrdersFilter] = useState('all');
   const [ordersSearchQuery, setOrdersSearchQuery] = useState('');
   const [advSearchGov, setAdvSearchGov] = useState('');
@@ -1854,8 +1862,83 @@ export default function App() {
   const totalAmount = customTotalAmount !== null && customTotalAmount !== '' ? (parseInt(customTotalAmount.replace(/[^0-9]/g, '')) || 0) : calculatedTotal;
 
   useEffect(() => {
-    setCustomTotalAmount(null);
+    if (aiExtractedPrice !== null && cart.length > 0) {
+      setCustomTotalAmount(String(aiExtractedPrice));
+    } else {
+      setCustomTotalAmount(null);
+    }
   }, [cart]);
+
+  const handleAiExtractOrder = async () => {
+    const textToParse = (aiOrderText || '').trim();
+    if (!textToParse || isAiParsing) return;
+
+    setIsAiParsing(true);
+    setAiParseSuccess(false);
+    setAiStatusHint('');
+    Keyboard.dismiss();
+
+    try {
+      const res = await fetch(AI_PARSE_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: textToParse })
+      });
+
+      const resJson = await res.json();
+      if (!res.ok || !resJson.ok) {
+        throw new Error(resJson?.error || 'تعذر استخراج بيانات الطلب');
+      }
+
+      const d = resJson.data || {};
+
+      // Map API governorate (e.g. "ديالى (بعقوبة)") cleanly to mobile governoratesList
+      const rawGov = String(d.governorate || '').trim();
+      const matchedGov = governoratesList.find((g) => {
+        return rawGov.includes(g) || g.includes(rawGov);
+      }) || rawGov.split(' (')[0] || '';
+
+      // Cleanly replace all fields so old order data never leaks
+      setCustomerName(d.customerName || '');
+      setCustomerPhone(d.customerPhone || '');
+      setCustomerPhone2(d.customerPhone2 || '');
+      setGovernorate(matchedGov);
+      setRegion(d.region || '');
+      setNotes(d.notes || '');
+
+      const parsedPrice = Number(d.totalPrice) || 0;
+      if (parsedPrice > 0) {
+        setAiExtractedPrice(parsedPrice);
+        setCustomTotalAmount(String(parsedPrice));
+      } else {
+        setAiExtractedPrice(null);
+        setCustomTotalAmount(null);
+      }
+
+      setAiOrderText('');
+      if (resJson.aiWarning) {
+        setAiParseSuccess(false);
+        setAiStatusHint('⚠️ ' + resJson.aiWarning);
+      } else {
+        setAiParseSuccess(true);
+        setAiStatusHint(
+          parsedPrice > 0
+            ? `✅ تم الاستخراج بالذكاء — السعر: ${parsedPrice.toLocaleString()} د.ع`
+            : '✅ تم استخراج وتعبئة البيانات بنجاح'
+        );
+        try { Vibration.vibrate(35); } catch (_) {}
+      }
+    } catch (err) {
+      setAiParseSuccess(false);
+      setAiStatusHint('');
+      setAlertModal({
+        visible: true,
+        message: `⚠️ تعذر الاتصال بالذكاء الاصطناعي: ${err?.message || 'تحقق من الإنترنت وحاول مجدداً'}`
+      });
+    } finally {
+      setIsAiParsing(false);
+    }
+  };
 
   const filteredProductsSearch = productsList.filter(p => {
     if (!productSearch) return true;
@@ -2398,6 +2481,10 @@ export default function App() {
       setFbLoginId('');
       setCart([]);
       setCustomTotalAmount(null);
+      setAiOrderText('');
+      setAiParseSuccess(false);
+      setAiExtractedPrice(null);
+      setAiStatusHint('');
       setHasAttemptedSubmit(false);
 
     } catch (err) {
@@ -2472,6 +2559,10 @@ export default function App() {
     setCart([]);
     setCustomReceiptNumber('');
     setCustomTotalAmount(null);
+    setAiOrderText('');
+    setAiParseSuccess(false);
+    setAiExtractedPrice(null);
+    setAiStatusHint('');
     setHasAttemptedSubmit(false);
     if (loggedInEmployeeId) {
       setOrderBookingEmployeeId(loggedInEmployeeId);
@@ -3732,6 +3823,136 @@ export default function App() {
                   {orderBookingEmployeeId ? employees.find(e => e.id === orderBookingEmployeeId)?.name : "-- اختر موظفة الرد --"}
                 </Text>
               </TouchableOpacity>
+            </View>
+
+            {/* AI Smart Order Entry Box */}
+            <View
+              style={{
+                backgroundColor: aiParseSuccess
+                  ? (isLightMode ? '#ecfdf5' : 'rgba(16, 185, 129, 0.14)')
+                  : (isLightMode ? '#f5f0ff' : 'rgba(139, 92, 246, 0.1)'),
+                borderWidth: 1.5,
+                borderColor: aiParseSuccess
+                  ? '#10b981'
+                  : (isLightMode ? 'rgba(124, 58, 237, 0.35)' : 'rgba(139, 92, 246, 0.45)'),
+                borderRadius: 14,
+                padding: 12,
+                marginBottom: 16,
+              }}
+            >
+              <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
+                  <Text style={{ fontSize: 16 }}>{aiParseSuccess ? '✅' : '🤖'}</Text>
+                  <Text
+                    style={{
+                      color: aiParseSuccess
+                        ? (isLightMode ? '#059669' : '#34d399')
+                        : (isLightMode ? '#6d28d9' : '#c4b5fd'),
+                      fontWeight: 'bold',
+                      fontSize: 14,
+                      textAlign: 'right'
+                    }}
+                  >
+                    {aiParseSuccess ? 'تم استخراج الطلب بالذكاء' : 'إدخال سريع بالذكاء الاصطناعي'}
+                  </Text>
+                </View>
+                {aiOrderText.trim().length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setAiOrderText('');
+                      setAiParseSuccess(false);
+                      setAiStatusHint('');
+                    }}
+                    style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: isLightMode ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)' }}
+                  >
+                    <Text style={{ color: isLightMode ? '#475569' : '#94a3b8', fontSize: 11, fontWeight: 'bold' }}>مسح</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              <TextInput
+                style={{
+                  backgroundColor: isLightMode ? '#ffffff' : 'rgba(15, 23, 42, 0.85)',
+                  borderWidth: 1.5,
+                  borderColor: aiParseSuccess
+                    ? '#10b981'
+                    : (isLightMode ? 'rgba(139, 92, 246, 0.3)' : 'rgba(139, 92, 246, 0.35)'),
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  color: isLightMode ? '#0f172a' : '#ffffff',
+                  fontSize: 14,
+                  textAlign: 'right',
+                  minHeight: 74,
+                  textAlignVertical: 'top',
+                  marginBottom: 10
+                }}
+                value={aiOrderText}
+                onChangeText={(txt) => {
+                  setAiOrderText(txt);
+                  if (aiParseSuccess) setAiParseSuccess(false);
+                  if (aiStatusHint) setAiStatusHint('');
+                }}
+                multiline
+                numberOfLines={3}
+                placeholder={aiParseSuccess ? '✅ تمت التعبئة بنجاح! الصق طلباً جديداً هنا متى شئت...' : 'الصق رسالة الزبون من الواتساب هنا (الاسم، المحافظة، المنطقة، الهاتف، السعر)...'}
+                placeholderTextColor={isLightMode ? '#64748b' : 'rgba(255,255,255,0.4)'}
+              />
+
+              <TouchableOpacity
+                onPress={handleAiExtractOrder}
+                disabled={isAiParsing || !aiOrderText.trim()}
+                style={{
+                  backgroundColor: isAiParsing
+                    ? (isLightMode ? '#cbd5e1' : '#334155')
+                    : aiOrderText.trim()
+                      ? '#7c3aed'
+                      : aiParseSuccess
+                        ? '#059669'
+                        : (isLightMode ? '#e2e8f0' : 'rgba(255,255,255,0.08)'),
+                  borderRadius: 10,
+                  paddingVertical: 11,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexDirection: 'row-reverse',
+                  gap: 8
+                }}
+              >
+                {isAiParsing ? (
+                  <>
+                    <ActivityIndicator size="small" color="#ffffff" />
+                    <Text style={{ color: '#ffffff', fontWeight: 'bold', fontSize: 14 }}>جاري الاستخراج بالذكاء...</Text>
+                  </>
+                ) : (
+                  <Text
+                    style={{
+                      color: aiOrderText.trim() || aiParseSuccess
+                        ? '#ffffff'
+                        : (isLightMode ? '#64748b' : '#94a3b8'),
+                      fontWeight: 'bold',
+                      fontSize: 14
+                    }}
+                  >
+                    {aiParseSuccess && !aiOrderText.trim() ? '✅ تم استخراج وتعبئة الطلب' : '⚡ استخراج وتعبئة الحقول تلقائياً'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              {!!aiStatusHint && (
+                <Text
+                  style={{
+                    marginTop: 8,
+                    fontSize: 12.5,
+                    fontWeight: 'bold',
+                    textAlign: 'right',
+                    color: aiParseSuccess
+                      ? (isLightMode ? '#059669' : '#34d399')
+                      : '#f59e0b'
+                  }}
+                >
+                  {aiStatusHint}
+                </Text>
+              )}
             </View>
 
             {/* Governorate Modal Selector */}
