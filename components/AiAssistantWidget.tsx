@@ -180,12 +180,18 @@ export default function AiAssistantWidget() {
     setIsLoading(true);
 
     try {
+      const historyToSend = messages
+        .filter(m => m.id !== 'welcome')
+        .slice(-6)
+        .map(m => ({ sender: m.sender, text: m.text }));
+
       const res = await fetch('/api/ai/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
-          userId: auth.currentUser?.uid || 'guAXkcygceeBkpwtFdf1n8O3dRX2'
+          userId: auth.currentUser?.uid || 'guAXkcygceeBkpwtFdf1n8O3dRX2',
+          history: historyToSend
         })
       });
 
