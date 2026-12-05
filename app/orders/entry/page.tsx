@@ -1443,8 +1443,8 @@ export default function OrderEntryPage() {
             </div>
           </div>
 
-          <div className={styles.formGroup} style={{ display: 'none' }}>
-            <label className={styles.label}>اسم الزبون</label>
+          <div className={styles.formGroup}>
+            <label className={styles.label}>اسم الزبون (اختياري)</label>
             <input 
               id="customerName"
               type="text" 
@@ -1453,6 +1453,7 @@ export default function OrderEntryPage() {
               value={formData.customerName}
               onChange={handleChange}
               onKeyDown={(e) => handleKeyDownForm(e, 'customerPhone')}
+              placeholder="أدخل اسم الزبون إذا توفر (اختياري)..."
               autoComplete="off"
             />
           </div>
