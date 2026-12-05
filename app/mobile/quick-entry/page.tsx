@@ -74,10 +74,92 @@ function QuickEntryContent() {
   const [customTotalAmount, setCustomTotalAmount] = useState<string>('');
   const [isTotalOverridden, setIsTotalOverridden] = useState(false);
 
+  // AI Order Entry State
+  const [aiOrderText, setAiOrderText] = useState('');
+  const [isAiParsing, setIsAiParsing] = useState(false);
+  const [aiParseSuccess, setAiParseSuccess] = useState(false);
+  const [aiExtractedPrice, setAiExtractedPrice] = useState<number | null>(null);
+  const [aiStatusHint, setAiStatusHint] = useState('');
+
   useEffect(() => {
-    setCustomTotalAmount('');
-    setIsTotalOverridden(false);
-  }, [cart]);
+    if (aiExtractedPrice !== null && cart.length > 0) {
+      setCustomTotalAmount(String(aiExtractedPrice));
+      setIsTotalOverridden(true);
+    } else {
+      setCustomTotalAmount('');
+      setIsTotalOverridden(false);
+    }
+  }, [cart, aiExtractedPrice]);
+
+  const handleAiExtractOrder = async () => {
+    const textToParse = aiOrderText.trim();
+    if (!textToParse || isAiParsing) return;
+
+    setIsAiParsing(true);
+    setAiParseSuccess(false);
+    setAiStatusHint('');
+
+    try {
+      const res = await fetch('/api/ai/parse-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: textToParse })
+      });
+
+      const resJson = await res.json();
+      if (!res.ok || !resJson.ok) {
+        throw new Error(resJson?.error || 'تعذر استخراج بيانات الطلب');
+      }
+
+      const d = resJson.data || {};
+      const rawGov = String(d.governorate || '').trim().toLowerCase();
+      const matchedGov =
+        governoratesList.find(g => {
+          const baseG = g.split(' ')[0].toLowerCase();
+          return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
+        }) || d.governorate || '';
+
+      // Cleanly replace all fields so old order data/notes never leak
+      setFormData(prev => ({
+        ...prev,
+        customerName: d.customerName || '',
+        customerPhone: d.customerPhone || '',
+        customerPhone2: d.customerPhone2 || '',
+        governorate: matchedGov,
+        region: d.region || '',
+        notes: d.notes || ''
+      }));
+
+      const parsedPrice = Number(d.totalPrice) || 0;
+      if (parsedPrice > 0) {
+        setAiExtractedPrice(parsedPrice);
+        setCustomTotalAmount(String(parsedPrice));
+        setIsTotalOverridden(true);
+      } else {
+        setAiExtractedPrice(null);
+        setCustomTotalAmount('');
+        setIsTotalOverridden(false);
+      }
+
+      setAiOrderText('');
+      if (resJson.aiWarning) {
+        setAiParseSuccess(false);
+        setAiStatusHint(`⚠️ ${resJson.aiWarning}`);
+      } else {
+        setAiParseSuccess(true);
+        setAiStatusHint(
+          parsedPrice > 0
+            ? `✅ تم الاستخراج بالذكاء — السعر: ${parsedPrice.toLocaleString()} د.ع`
+            : '✅ تم استخراج وتعبئة البيانات بنجاح'
+        );
+      }
+    } catch (err: any) {
+      setAiParseSuccess(false);
+      setAiStatusHint(`⚠️ ${err?.message || 'تعذر الاتصال بالذكاء الاصطناعي، حاول مجدداً'}`);
+    } finally {
+      setIsAiParsing(false);
+    }
+  };
 
   
   // UI states
@@ -501,7 +583,7 @@ function QuickEntryContent() {
         bookingEmployeeName: responseEmp?.name || 'غير محدد',
         creatorEmployeeId: orderEmployeeId,
         creatorEmployeeName: orderEmployeeName,
-        customerName: orderEmployeeName,
+        customerName: formData.customerName.trim() || orderEmployeeName || 'زبون',
         customerPhone: formData.customerPhone,
         customerPhone2: formData.customerPhone2,
         governorate: formData.governorate,
@@ -610,6 +692,10 @@ function QuickEntryContent() {
       setCart([]);
       setCustomTotalAmount('');
       setIsTotalOverridden(false);
+      setAiOrderText('');
+      setAiParseSuccess(false);
+      setAiExtractedPrice(null);
+      setAiStatusHint('');
       setSearchQuery('');
 
     } catch (err) {
@@ -709,6 +795,150 @@ function QuickEntryContent() {
                 <option key={emp.id} value={emp.id}>{emp.name}</option>
               ))}
             </select>
+          </div>
+
+          {/* AI Smart Order Entry Box */}
+          <div
+            style={{
+              background: aiParseSuccess
+                ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(5, 150, 105, 0.1) 100%)'
+                : 'linear-gradient(135deg, rgba(139, 92, 246, 0.12) 0%, rgba(99, 102, 241, 0.08) 100%)',
+              border: aiParseSuccess
+                ? '1.5px solid #10b981'
+                : '1.5px solid rgba(139, 92, 246, 0.4)',
+              borderRadius: '14px',
+              padding: '0.9rem',
+              marginTop: '0.5rem',
+              marginBottom: '0.75rem',
+              boxShadow: aiParseSuccess ? '0 0 18px rgba(16, 185, 129, 0.2)' : 'none',
+              transition: 'all 0.3s ease'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.55rem' }}>
+              <span
+                style={{
+                  color: aiParseSuccess ? '#34d399' : '#c4b5fd',
+                  fontWeight: 800,
+                  fontSize: '0.92rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                <span>{aiParseSuccess ? '✅' : '🤖'}</span>
+                <span>{aiParseSuccess ? 'تم استخراج الطلب بالذكاء' : 'إدخال سريع بالذكاء الاصطناعي'}</span>
+              </span>
+              {aiOrderText.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiOrderText('');
+                    setAiParseSuccess(false);
+                    setAiStatusHint('');
+                  }}
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.08)',
+                    border: 'none',
+                    color: '#94a3b8',
+                    borderRadius: '6px',
+                    padding: '3px 8px',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  مسح
+                </button>
+              )}
+            </div>
+
+            <textarea
+              rows={3}
+              className={styles.input}
+              style={{
+                minHeight: '72px',
+                background: aiParseSuccess ? 'rgba(16, 185, 129, 0.08)' : 'rgba(15, 23, 42, 0.85)',
+                border: aiParseSuccess ? '1.5px solid #10b981' : '1.5px solid rgba(139, 92, 246, 0.35)',
+                color: '#f8fafc',
+                fontSize: '0.9rem',
+                marginBottom: '0.6rem',
+                resize: 'vertical'
+              }}
+              value={aiOrderText}
+              onChange={(e) => {
+                setAiOrderText(e.target.value);
+                if (aiParseSuccess) setAiParseSuccess(false);
+                if (aiStatusHint) setAiStatusHint('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleAiExtractOrder();
+                }
+              }}
+              placeholder={
+                aiParseSuccess
+                  ? '✅ تمت التعبئة بنجاح! الصق طلباً جديداً هنا متى شئت...'
+                  : 'الصق رسالة الزبون من الواتساب هنا (الاسم، المحافظة، المنطقة، الهاتف، السعر)...'
+              }
+            />
+
+            <button
+              type="button"
+              onClick={handleAiExtractOrder}
+              disabled={isAiParsing || !aiOrderText.trim()}
+              style={{
+                width: '100%',
+                padding: '0.72rem 1rem',
+                borderRadius: '10px',
+                border: 'none',
+                background: isAiParsing
+                  ? '#334155'
+                  : aiOrderText.trim()
+                    ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #7c3aed 100%)'
+                    : aiParseSuccess
+                      ? 'linear-gradient(135deg, #059669 0%, #10b981 100%)'
+                      : 'rgba(255, 255, 255, 0.08)',
+                color: aiOrderText.trim() || aiParseSuccess || isAiParsing ? '#ffffff' : '#94a3b8',
+                fontWeight: 800,
+                fontSize: '0.92rem',
+                cursor: isAiParsing || !aiOrderText.trim() ? 'not-allowed' : 'pointer',
+                boxShadow: aiOrderText.trim() ? '0 4px 15px rgba(139, 92, 246, 0.35)' : 'none',
+                transition: 'all 0.25s ease'
+              }}
+            >
+              {isAiParsing
+                ? '⏳ جاري الاستخراج بالذكاء...'
+                : aiParseSuccess && !aiOrderText.trim()
+                  ? '✅ تم استخراج وتعبئة الطلب'
+                  : '⚡ استخراج وتعبئة الحقول تلقائياً'}
+            </button>
+
+            {aiStatusHint && (
+              <div
+                style={{
+                  marginTop: '0.55rem',
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  color: aiParseSuccess ? '#34d399' : '#fbbf24'
+                }}
+              >
+                {aiStatusHint}
+              </div>
+            )}
+          </div>
+
+          {/* Optional Customer Name Field */}
+          <div className={styles.formGroup}>
+            <input 
+              type="text" 
+              name="customerName"
+              className={styles.input}
+              value={formData.customerName}
+              onChange={handleFormChange}
+              placeholder="اسم الزبون (اختياري)"
+              autoComplete="off"
+            />
           </div>
 
           <div className={styles.formGroup}>
