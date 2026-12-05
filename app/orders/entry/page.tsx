@@ -20,6 +20,7 @@ import {
   Timestamp
 } from 'firebase/firestore';
 import * as XLSX from 'xlsx';
+import { normalizeAndValidateIraqiPhone } from '../../../lib/iraqiPhone';
 
 interface Product {
   id: string;
@@ -148,6 +149,7 @@ export default function OrderEntryPage() {
   const [aiSource, setAiSource] = useState<string>('');
   const [inlineAiText, setInlineAiText] = useState<string>('');
   const [inlineAiSuccess, setInlineAiSuccess] = useState<boolean>(false);
+  const [aiMissingLocation, setAiMissingLocation] = useState<{ gov: boolean; region: boolean }>({ gov: false, region: false });
 
   const [baseProducts, setBaseProducts] = useState<Product[]>([]);
   const [compositeProductsData, setCompositeProductsData] = useState<any[]>([]);
@@ -364,9 +366,13 @@ export default function OrderEntryPage() {
   // Form Handlers
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
+    let nextValue = value;
+    if (name === 'customerPhone' || name === 'customerPhone2') {
+      nextValue = normalizeAndValidateIraqiPhone(value).phone;
+    }
     setFormData(prev => ({
       ...prev,
-      [name]: value
+      [name]: nextValue
     }));
     if (name === 'customerPhone') {
       setShowPhoneDropdown(true);
@@ -436,31 +442,39 @@ export default function OrderEntryPage() {
     return list;
   }, [customersDb, ordersMatches, formData.customerPhone]);
 
+  const phoneValidation = normalizeAndValidateIraqiPhone(formData.customerPhone);
+  const phone2Validation = formData.customerPhone2.trim()
+    ? normalizeAndValidateIraqiPhone(formData.customerPhone2)
+    : { phone: '', isValid: true, length: 0, error: '' };
+
   const isValidPhoneNumber = (phone: string) => {
-    const cleaned = phone.replace(/\s+/g, '');
-    return /^(\+?\d{10,15})$/.test(cleaned);
+    return normalizeAndValidateIraqiPhone(phone).isValid;
   };
 
-  const isPhoneInvalid = (formData.customerPhone.length > 0 && !isValidPhoneNumber(formData.customerPhone)) || 
-                         (hasAttemptedSubmit && !isValidPhoneNumber(formData.customerPhone));
+  const isPhoneInvalid = (formData.customerPhone.trim().length > 0 && !phoneValidation.isValid) ||
+                         (hasAttemptedSubmit && !phoneValidation.isValid);
+
+  const isPhone2Invalid = formData.customerPhone2.trim().length > 0 && !phone2Validation.isValid;
 
   const isFieldInvalid = (fieldName: keyof typeof formData) => {
     if (!hasAttemptedSubmit) return false;
     if (fieldName === 'notes') return false; // Optional
     if (fieldName === 'customerName') return false; // No longer required
+    if (fieldName === 'governorate' || fieldName === 'region') return false; // Warning only, never blocks order entry
     if (fieldName === 'customerPhone') return isPhoneInvalid;
     return formData[fieldName].trim() === '';
   };
+
+  const showGovMissingWarning = aiMissingLocation.gov && formData.governorate.trim() === '';
+  const showRegionMissingWarning = aiMissingLocation.region && formData.region.trim() === '';
 
   const getInputClass = (fieldName: keyof typeof formData) => {
     return `${styles.input} ${isFieldInvalid(fieldName) ? styles.inputError : ''}`;
   };
 
   const hasGlobalError = hasAttemptedSubmit && (
-    isFieldInvalid('customerName') ||
     isPhoneInvalid ||
-    isFieldInvalid('governorate') ||
-    isFieldInvalid('region')
+    isPhone2Invalid
   );
 
   // Cart Functions
@@ -516,6 +530,7 @@ export default function OrderEntryPage() {
     try {
       const res = await fetch('/api/ai/parse-order', {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: aiRawText
@@ -532,12 +547,14 @@ export default function OrderEntryPage() {
       const bookingEmp = employees.find(e => e.id === selectedBookingEmployeeId);
       const systemUserName = bookingEmp?.name || emp?.name || auth.currentUser?.displayName || 'المدير';
 
-      // 2. Normalize governorate strictly to governoratesList
+      // 2. Normalize governorate strictly to governoratesList (never guess/default when missing)
       const rawGov = (resJson.data?.governorate || '').trim().toLowerCase();
-      let matchedGov = governoratesList.find(g => {
-        const baseG = g.split(' ')[0].toLowerCase();
-        return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
-      }) || resJson.data?.governorate || 'بغداد';
+      let matchedGov = rawGov
+        ? (governoratesList.find(g => {
+            const baseG = g.split(' ')[0].toLowerCase();
+            return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
+          }) || (resJson.data?.governorate || '').trim())
+        : '';
 
       setAiExtractedData({
         ...resJson.data,
@@ -568,16 +585,27 @@ export default function OrderEntryPage() {
       }) || aiExtractedData.governorate;
     }
 
-    // 2. Update form data (replace cleanly so old order notes/fields never leak into the new order)
-    setFormData(prev => ({
-      ...prev,
+    // 2. Replace ALL order fields cleanly as if starting a brand-new order
+    const extractedRegion = (aiExtractedData.region || '').trim();
+    setHasAttemptedSubmit(false);
+    setCustomerHistory(null);
+    setOrdersMatches([]);
+    setShowPhoneDropdown(false);
+    setShowGovDropdown(false);
+    setFormData({
       customerName: aiExtractedData.customerName || '',
       customerPhone: aiExtractedData.customerPhone || '',
       customerPhone2: aiExtractedData.customerPhone2 || '',
       governorate: matchedGov || '',
-      region: aiExtractedData.region || '',
+      region: extractedRegion,
       notes: aiExtractedData.notes || '',
-    }));
+      paymentMethod: 'كاش عند التوصيل',
+      fbLoginId: ''
+    });
+    setAiMissingLocation({
+      gov: !matchedGov,
+      region: !extractedRegion
+    });
 
     // 3. Set total price cleanly (reset if new order has no extracted price)
     if (aiExtractedData.totalPrice && aiExtractedData.totalPrice > 0) {
@@ -593,7 +621,8 @@ export default function OrderEntryPage() {
   };
 
   const handleInlineAiExtract = async () => {
-    if (!inlineAiText.trim()) {
+    const textToParse = inlineAiText.trim();
+    if (!textToParse) {
       setNotificationModal({ show: true, message: 'يرجى لصق نص المحادثة أولاً في المربع المخصص.' });
       return;
     }
@@ -601,11 +630,31 @@ export default function OrderEntryPage() {
     setAiError('');
     setInlineAiSuccess(false);
 
+    // Reset ALL previous order fields immediately so editing/re-pasting always starts like a brand-new order
+    setHasAttemptedSubmit(false);
+    setCustomerHistory(null);
+    setOrdersMatches([]);
+    setShowPhoneDropdown(false);
+    setShowGovDropdown(false);
+    setManualTotal('');
+    setAiMissingLocation({ gov: false, region: false });
+    setFormData({
+      customerName: '',
+      customerPhone: '',
+      customerPhone2: '',
+      governorate: '',
+      region: '',
+      notes: '',
+      paymentMethod: 'كاش عند التوصيل',
+      fbLoginId: ''
+    });
+
     try {
       const res = await fetch('/api/ai/parse-order', {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: inlineAiText })
+        body: JSON.stringify({ text: textToParse })
       });
 
       const resJson = await res.json();
@@ -613,37 +662,39 @@ export default function OrderEntryPage() {
         throw new Error(resJson.error || 'تعذر استخراج بيانات الطلب');
       }
 
-      // 1. Employee / Current logged-in user name
-      const emp = employees.find(e => e.id === selectedEmployeeId);
-      const bookingEmp = employees.find(e => e.id === selectedBookingEmployeeId);
-      const systemUserName = bookingEmp?.name || emp?.name || auth.currentUser?.displayName || 'المدير';
-
-      // 2. Strict Governorate match
+      // 1. Strict Governorate match (never guess/default when missing)
       const rawGov = (resJson.data?.governorate || '').trim().toLowerCase();
-      let matchedGov = governoratesList.find(g => {
-        const baseG = g.split(' ')[0].toLowerCase();
-        return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
-      }) || resJson.data?.governorate || 'بغداد';
+      let matchedGov = rawGov
+        ? (governoratesList.find(g => {
+            const baseG = g.split(' ')[0].toLowerCase();
+            return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
+          }) || (resJson.data?.governorate || '').trim())
+        : '';
+      const extractedRegion = (resJson.data?.region || '').trim();
 
-      // 3. Update form fields cleanly (never keep/append notes or fields from a previous order)
-      setFormData(prev => ({
-        ...prev,
+      // 2. Populate cleanly as a brand-new order
+      setFormData({
         customerName: resJson.data?.customerName || '',
         customerPhone: resJson.data?.customerPhone || '',
         customerPhone2: resJson.data?.customerPhone2 || '',
         governorate: matchedGov || '',
-        region: resJson.data?.region || '',
+        region: extractedRegion,
         notes: resJson.data?.notes || '',
-      }));
+        paymentMethod: 'كاش عند التوصيل',
+        fbLoginId: ''
+      });
+      setAiMissingLocation({
+        gov: !matchedGov,
+        region: !extractedRegion
+      });
 
-      // 4. Update total amount cleanly (reset if new order has no extracted price)
+      // 3. Update total amount cleanly (reset if new order has no extracted price)
       if (resJson.data?.totalPrice && resJson.data.totalPrice > 0) {
         setManualTotal(resJson.data.totalPrice.toString());
       } else {
         setManualTotal('');
       }
 
-      setInlineAiText('');
       if (resJson.aiWarning) {
         setNotificationModal({
           show: true,
@@ -973,13 +1024,27 @@ export default function OrderEntryPage() {
       return;
     }
 
-    if (
-      !isValidPhoneNumber(formData.customerPhone) ||
-      formData.governorate.trim() === '' ||
-      formData.region.trim() === ''
-    ) {
-      alert("يرجى التأكد من ملء جميع الحقول الإلزامية في بيانات الزبون.");
-      return; 
+    const primaryPhoneCheck = normalizeAndValidateIraqiPhone(formData.customerPhone);
+    const secondaryPhoneCheck = formData.customerPhone2.trim()
+      ? normalizeAndValidateIraqiPhone(formData.customerPhone2)
+      : { phone: '', isValid: true, length: 0, error: '' };
+
+    if (!primaryPhoneCheck.isValid) {
+      const phoneEl = document.getElementById('customerPhone');
+      if (phoneEl) {
+        phoneEl.focus();
+        phoneEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return;
+    }
+
+    if (!secondaryPhoneCheck.isValid) {
+      const phone2El = document.getElementById('customerPhone2');
+      if (phone2El) {
+        phone2El.focus();
+        phone2El.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return;
     }
 
     if (cart.length === 0) {
@@ -1192,7 +1257,11 @@ export default function OrderEntryPage() {
       setCart([]);
       setSearchQuery('');
       setManualTotal('');
+      setInlineAiText('');
       setInlineAiSuccess(false);
+      setAiRawText('');
+      setAiExtractedData(null);
+      setAiMissingLocation({ gov: false, region: false });
       
     } catch (error) {
       console.error("Error creating order: ", error);
@@ -1438,8 +1507,32 @@ export default function OrderEntryPage() {
                   transition: 'all 0.25s'
                 }}
               >
-                {isAiLoading ? '⏳ جاري الاستخراج...' : (inlineAiSuccess && !inlineAiText.trim() ? '✅ تم الاستخراج' : '⚡ استخراج وتعبئة')}
+                {isAiLoading ? '⏳ جاري الاستخراج...' : (inlineAiSuccess ? '✅ تم الاستخراج (إعادة استخراج)' : '⚡ استخراج وتعبئة')}
               </button>
+              {inlineAiText.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInlineAiText('');
+                    setInlineAiSuccess(false);
+                  }}
+                  title="مسح النص"
+                  style={{
+                    padding: '0 0.75rem',
+                    height: '55px',
+                    background: 'var(--surface-hover)',
+                    color: 'var(--text-muted)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '8px',
+                    fontWeight: 'bold',
+                    fontSize: '0.85rem',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  ✕ مسح
+                </button>
+              )}
             </div>
           </div>
 
@@ -1472,10 +1565,31 @@ export default function OrderEntryPage() {
                   onFocus={() => setShowPhoneDropdown(true)}
                   onBlur={() => setTimeout(() => setShowPhoneDropdown(false), 200)}
                   onKeyDown={(e) => handleKeyDownForm(e, 'customerPhone2')}
+                  placeholder="07XXXXXXXXX (11 رقماً)"
                   autoComplete="off"
                 />
                 {isPhoneInvalid && (
-                  <span className={styles.errorMessage}>يجب أن يتكون رقم الهاتف من 10 إلى 15 رقماً</span>
+                  <span
+                    className={styles.errorMessage}
+                    style={{
+                      display: 'block',
+                      marginTop: '6px',
+                      color: '#ef4444',
+                      fontWeight: 700,
+                      fontSize: '0.84rem',
+                      background: 'rgba(239, 68, 68, 0.08)',
+                      border: '1px solid rgba(239, 68, 68, 0.25)',
+                      padding: '5px 10px',
+                      borderRadius: '8px'
+                    }}
+                  >
+                    {phoneValidation.error}
+                  </span>
+                )}
+                {!isPhoneInvalid && phoneValidation.isValid && (
+                  <span style={{ display: 'block', marginTop: '4px', color: '#059669', fontWeight: 700, fontSize: '0.78rem' }}>
+                    ✓ رقم هاتف صحيح (11 رقماً)
+                  </span>
                 )}
               </div>
               {showPhoneDropdown && formData.customerPhone.trim().length >= 10 && filteredCustomersByPhone.length > 0 && (
@@ -1513,76 +1627,135 @@ export default function OrderEntryPage() {
 
           <div className={styles.formGroup}>
             <label className={styles.label}>رقم هاتف ثاني للزبون (اختياري)</label>
-            <input 
-              id="customerPhone2"
-              type="text" 
-              name="customerPhone2"
-              className={styles.input} 
-              value={formData.customerPhone2}
-              onChange={handleChange}
-              onKeyDown={(e) => handleKeyDownForm(e, 'governorate')}
-              placeholder="أدخل الهاتف الثاني إذا توفر..."
-              autoComplete="off"
-            />
+            <div style={{ flex: 1 }}>
+              <input 
+                id="customerPhone2"
+                type="text" 
+                name="customerPhone2"
+                className={`${styles.input} ${isPhone2Invalid ? styles.inputError : ''}`} 
+                value={formData.customerPhone2}
+                onChange={handleChange}
+                onKeyDown={(e) => handleKeyDownForm(e, 'governorate')}
+                placeholder="أدخل الهاتف الثاني إذا توفر..."
+                autoComplete="off"
+              />
+              {isPhone2Invalid && (
+                <span
+                  style={{
+                    display: 'block',
+                    marginTop: '6px',
+                    color: '#ef4444',
+                    fontWeight: 700,
+                    fontSize: '0.82rem',
+                    background: 'rgba(239, 68, 68, 0.08)',
+                    border: '1px solid rgba(239, 68, 68, 0.25)',
+                    padding: '5px 10px',
+                    borderRadius: '8px'
+                  }}
+                >
+                  {phone2Validation.error}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className={styles.formGroup}>
             <label className={styles.label}>المحافظة</label>
-            <div className={styles.searchableSelectContainer}>
-              <input 
-                id="governorate"
-                type="text" 
-                name="governorate"
-                className={getInputClass('governorate')} 
-                value={formData.governorate}
-                onChange={(e) => {
-                  handleChange(e);
-                  setShowGovDropdown(true);
-                }}
-                onFocus={() => setShowGovDropdown(true)}
-                onBlur={() => setTimeout(() => setShowGovDropdown(false), 200)}
-                onKeyDown={(e) => handleKeyDownForm(e, 'region')}
-                placeholder="اختر المحافظة أو اكتب للبحث"
-                autoComplete="off"
-              />
-              <span className={styles.selectArrow}>▼</span>
-              
-              {showGovDropdown && (
-                <ul className={styles.dropdownList}>
-                  {governoratesList
-                    .filter(gov => gov.includes(formData.governorate))
-                    .map((gov, index) => (
-                      <li 
-                        key={index} 
-                        className={styles.dropdownItem}
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          setFormData(prev => ({ ...prev, governorate: gov }));
-                          setShowGovDropdown(false);
-                        }}
-                      >
-                        {gov}
-                      </li>
-                    ))}
-                  {governoratesList.filter(gov => gov.includes(formData.governorate)).length === 0 && (
-                    <li className={styles.dropdownItem} style={{ color: 'var(--text-muted)' }}>لا توجد نتائج مطابقة</li>
-                  )}
-                </ul>
+            <div style={{ flex: 1 }}>
+              <div className={styles.searchableSelectContainer}>
+                <input 
+                  id="governorate"
+                  type="text" 
+                  name="governorate"
+                  className={getInputClass('governorate')} 
+                  style={showGovMissingWarning ? { borderColor: '#f59e0b', boxShadow: '0 0 0 2px rgba(245, 158, 11, 0.2)' } : undefined}
+                  value={formData.governorate}
+                  onChange={(e) => {
+                    handleChange(e);
+                    setShowGovDropdown(true);
+                  }}
+                  onFocus={() => setShowGovDropdown(true)}
+                  onBlur={() => setTimeout(() => setShowGovDropdown(false), 200)}
+                  onKeyDown={(e) => handleKeyDownForm(e, 'region')}
+                  placeholder="اختر المحافظة أو اكتب للبحث"
+                  autoComplete="off"
+                />
+                <span className={styles.selectArrow}>▼</span>
+                
+                {showGovDropdown && (
+                  <ul className={styles.dropdownList}>
+                    {governoratesList
+                      .filter(gov => gov.includes(formData.governorate))
+                      .map((gov, index) => (
+                        <li 
+                          key={index} 
+                          className={styles.dropdownItem}
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            setFormData(prev => ({ ...prev, governorate: gov }));
+                            setShowGovDropdown(false);
+                          }}
+                        >
+                          {gov}
+                        </li>
+                      ))}
+                    {governoratesList.filter(gov => gov.includes(formData.governorate)).length === 0 && (
+                      <li className={styles.dropdownItem} style={{ color: 'var(--text-muted)' }}>لا توجد نتائج مطابقة</li>
+                    )}
+                  </ul>
+                )}
+              </div>
+              {showGovMissingWarning && (
+                <span
+                  style={{
+                    display: 'block',
+                    marginTop: '6px',
+                    color: '#d97706',
+                    fontWeight: 700,
+                    fontSize: '0.83rem',
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.38)',
+                    padding: '5px 10px',
+                    borderRadius: '8px'
+                  }}
+                >
+                  ⚠️ تحذير: المحافظة غير موجودة في الطلب
+                </span>
               )}
             </div>
           </div>
 
           <div className={styles.formGroup}>
             <label className={styles.label}>المنطقة</label>
-            <input 
-              id="region"
-              type="text" 
-              name="region"
-              className={getInputClass('region')} 
-              value={formData.region}
-              onChange={handleChange}
-              onKeyDown={(e) => handleKeyDownForm(e, 'notes')}
-            />
+            <div style={{ flex: 1 }}>
+              <input 
+                id="region"
+                type="text" 
+                name="region"
+                className={getInputClass('region')} 
+                style={showRegionMissingWarning ? { borderColor: '#f59e0b', boxShadow: '0 0 0 2px rgba(245, 158, 11, 0.2)' } : undefined}
+                value={formData.region}
+                onChange={handleChange}
+                onKeyDown={(e) => handleKeyDownForm(e, 'notes')}
+              />
+              {showRegionMissingWarning && (
+                <span
+                  style={{
+                    display: 'block',
+                    marginTop: '6px',
+                    color: '#d97706',
+                    fontWeight: 700,
+                    fontSize: '0.83rem',
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.38)',
+                    padding: '5px 10px',
+                    borderRadius: '8px'
+                  }}
+                >
+                  ⚠️ تحذير: المنطقة غير موجودة في الطلب
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Editable Total Amount */}
@@ -2330,28 +2503,38 @@ export default function OrderEntryPage() {
                       );
                     })()}
 
-                    <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: !aiExtractedData.governorate ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid rgba(255,255,255,0.08)' }}>
                       <label style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem', marginBottom: '4px' }}>📍 المحافظة (مطابقة للنظام):</label>
                       <select
                         value={aiExtractedData.governorate || ''}
                         onChange={(e) => setAiExtractedData((prev: any) => ({ ...prev, governorate: e.target.value }))}
-                        style={{ width: '100%', padding: '6px 10px', background: '#0f172a', border: '1px solid #334155', borderRadius: '6px', color: '#fbbf24', fontSize: '0.9rem', outline: 'none' }}
+                        style={{ width: '100%', padding: '6px 10px', background: '#0f172a', border: !aiExtractedData.governorate ? '1px solid #f59e0b' : '1px solid #334155', borderRadius: '6px', color: '#fbbf24', fontSize: '0.9rem', outline: 'none' }}
                       >
                         <option value="">اختر المحافظة...</option>
                         {governoratesList.map((gov) => (
                           <option key={gov} value={gov}>{gov}</option>
                         ))}
                       </select>
+                      {!aiExtractedData.governorate && (
+                        <span style={{ display: 'block', marginTop: '5px', color: '#fbbf24', fontSize: '0.76rem', fontWeight: 'bold' }}>
+                          ⚠️ تحذير: المحافظة غير موجودة في الطلب
+                        </span>
+                      )}
                     </div>
 
-                    <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ background: 'rgba(0,0,0,0.4)', padding: '0.6rem 0.8rem', borderRadius: '8px', border: !aiExtractedData.region ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid rgba(255,255,255,0.08)' }}>
                       <label style={{ color: '#94a3b8', display: 'block', fontSize: '0.75rem', marginBottom: '4px' }}>🗺️ المنطقة / العنوان التفصيلي:</label>
                       <input
                         type="text"
                         value={aiExtractedData.region || ''}
                         onChange={(e) => setAiExtractedData((prev: any) => ({ ...prev, region: e.target.value }))}
-                        style={{ width: '100%', padding: '6px 10px', background: 'rgba(15, 23, 42, 0.9)', border: '1px solid #334155', borderRadius: '6px', color: '#fff', fontSize: '0.9rem', outline: 'none' }}
+                        style={{ width: '100%', padding: '6px 10px', background: 'rgba(15, 23, 42, 0.9)', border: !aiExtractedData.region ? '1px solid #f59e0b' : '1px solid #334155', borderRadius: '6px', color: '#fff', fontSize: '0.9rem', outline: 'none' }}
                       />
+                      {!aiExtractedData.region && (
+                        <span style={{ display: 'block', marginTop: '5px', color: '#fbbf24', fontSize: '0.76rem', fontWeight: 'bold' }}>
+                          ⚠️ تحذير: المنطقة غير موجودة في الطلب
+                        </span>
+                      )}
                     </div>
 
                     {/* Total Price */}

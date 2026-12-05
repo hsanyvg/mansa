@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import styles from './page.module.css';
 import { db, auth } from "../../../lib/firebase";
+import { normalizeAndValidateIraqiPhone } from "../../../lib/iraqiPhone";
 import { signInAnonymously } from 'firebase/auth';
 import { 
   collection, 
@@ -80,6 +81,7 @@ function QuickEntryContent() {
   const [aiParseSuccess, setAiParseSuccess] = useState(false);
   const [aiExtractedPrice, setAiExtractedPrice] = useState<number | null>(null);
   const [aiStatusHint, setAiStatusHint] = useState('');
+  const [aiMissingLocation, setAiMissingLocation] = useState<{ gov: boolean; region: boolean }>({ gov: false, region: false });
 
   useEffect(() => {
     if (aiExtractedPrice !== null && cart.length > 0) {
@@ -99,9 +101,30 @@ function QuickEntryContent() {
     setAiParseSuccess(false);
     setAiStatusHint('');
 
+    // Reset ALL previous order fields immediately so editing/re-pasting starts like a brand-new order
+    setHasAttemptedSubmit(false);
+    setShowPhoneDropdown(false);
+    setShowGovDropdown(false);
+    setOrdersMatches([]);
+    setAiExtractedPrice(null);
+    setCustomTotalAmount('');
+    setIsTotalOverridden(false);
+    setAiMissingLocation({ gov: false, region: false });
+    setFormData({
+      customerName: '',
+      customerPhone: '',
+      customerPhone2: '',
+      governorate: '',
+      region: '',
+      notes: '',
+      paymentMethod: 'كاش عند التوصيل',
+      fbLoginId: ''
+    });
+
     try {
       const res = await fetch('/api/ai/parse-order', {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: textToParse })
       });
@@ -113,22 +136,29 @@ function QuickEntryContent() {
 
       const d = resJson.data || {};
       const rawGov = String(d.governorate || '').trim().toLowerCase();
-      const matchedGov =
-        governoratesList.find(g => {
-          const baseG = g.split(' ')[0].toLowerCase();
-          return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
-        }) || d.governorate || '';
+      const matchedGov = rawGov
+        ? (governoratesList.find(g => {
+            const baseG = g.split(' ')[0].toLowerCase();
+            return g.toLowerCase().includes(rawGov) || rawGov.includes(baseG);
+          }) || String(d.governorate || '').trim())
+        : '';
+      const extractedRegion = String(d.region || '').trim();
 
-      // Cleanly replace all fields so old order data/notes never leak
-      setFormData(prev => ({
-        ...prev,
+      // Populate cleanly as a brand-new order
+      setFormData({
         customerName: d.customerName || '',
         customerPhone: d.customerPhone || '',
         customerPhone2: d.customerPhone2 || '',
         governorate: matchedGov,
-        region: d.region || '',
-        notes: d.notes || ''
-      }));
+        region: extractedRegion,
+        notes: d.notes || '',
+        paymentMethod: 'كاش عند التوصيل',
+        fbLoginId: ''
+      });
+      setAiMissingLocation({
+        gov: !matchedGov,
+        region: !extractedRegion
+      });
 
       const parsedPrice = Number(d.totalPrice) || 0;
       if (parsedPrice > 0) {
@@ -141,7 +171,6 @@ function QuickEntryContent() {
         setIsTotalOverridden(false);
       }
 
-      setAiOrderText('');
       if (resJson.aiWarning) {
         setAiParseSuccess(false);
         setAiStatusHint(`⚠️ ${resJson.aiWarning}`);
@@ -149,7 +178,7 @@ function QuickEntryContent() {
         setAiParseSuccess(true);
         setAiStatusHint(
           parsedPrice > 0
-            ? `✅ تم الاستخراج بالذكاء — السعر: ${parsedPrice.toLocaleString()} د.ع`
+            ? `✅ تم الاستخراج بالذكاء — السعر: ${parsedPrice.toLocaleString('en-US')} د.ع`
             : '✅ تم استخراج وتعبئة البيانات بنجاح'
         );
       }
@@ -396,7 +425,11 @@ function QuickEntryContent() {
   // Handlers
   const handleFormChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    let nextValue = value;
+    if (name === 'customerPhone' || name === 'customerPhone2') {
+      nextValue = normalizeAndValidateIraqiPhone(value).phone;
+    }
+    setFormData(prev => ({ ...prev, [name]: nextValue }));
     if (name === 'customerPhone') {
       setShowPhoneDropdown(true);
     }
@@ -429,18 +462,35 @@ function QuickEntryContent() {
     return list;
   }, [customersDb, ordersMatches, formData.customerPhone]);
 
+  const phoneValidation = normalizeAndValidateIraqiPhone(formData.customerPhone);
+  const phone2Validation = formData.customerPhone2.trim()
+    ? normalizeAndValidateIraqiPhone(formData.customerPhone2)
+    : { phone: '', isValid: true, length: 0, error: '' };
+
   const isValidPhoneNumber = (phone: string) => {
-    return /^(\+?\d{10,15})$/.test(phone.replace(/\s+/g, ''));
+    return normalizeAndValidateIraqiPhone(phone).isValid;
   };
 
-  const isPhoneInvalid = hasAttemptedSubmit && !isValidPhoneNumber(formData.customerPhone);
+  const isPhoneInvalid = (formData.customerPhone.trim().length > 0 && !phoneValidation.isValid) ||
+                         (hasAttemptedSubmit && !phoneValidation.isValid);
+  const isPhone2Invalid = formData.customerPhone2.trim().length > 0 && !phone2Validation.isValid;
 
   const isFieldInvalid = (fieldName: keyof typeof formData) => {
     if (!hasAttemptedSubmit) return false;
-    if (fieldName === 'notes' || fieldName === 'fbLoginId' || fieldName === 'customerPhone2' || fieldName === 'customerName') return false;
+    if (
+      fieldName === 'notes' ||
+      fieldName === 'fbLoginId' ||
+      fieldName === 'customerPhone2' ||
+      fieldName === 'customerName' ||
+      fieldName === 'governorate' ||
+      fieldName === 'region'
+    ) return false;
     if (fieldName === 'customerPhone') return isPhoneInvalid;
     return formData[fieldName].trim() === '';
   };
+
+  const showGovMissingWarning = aiMissingLocation.gov && formData.governorate.trim() === '';
+  const showRegionMissingWarning = aiMissingLocation.region && formData.region.trim() === '';
 
   const addToCart = (product: Product) => {
     setCart(prev => {
@@ -495,11 +545,20 @@ function QuickEntryContent() {
       return;
     }
 
-    if (
-      !isValidPhoneNumber(formData.customerPhone) ||
-      formData.governorate.trim() === '' ||
-      formData.region.trim() === ''
-    ) {
+    const primaryPhoneCheck = normalizeAndValidateIraqiPhone(formData.customerPhone);
+    const secondaryPhoneCheck = formData.customerPhone2.trim()
+      ? normalizeAndValidateIraqiPhone(formData.customerPhone2)
+      : { phone: '', isValid: true, length: 0, error: '' };
+
+    if (!primaryPhoneCheck.isValid) {
+      const el = document.getElementById('quickCustomerPhone');
+      if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      return;
+    }
+
+    if (!secondaryPhoneCheck.isValid) {
+      const el = document.getElementById('quickCustomerPhone2');
+      if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
       return;
     }
 
@@ -696,6 +755,7 @@ function QuickEntryContent() {
       setAiParseSuccess(false);
       setAiExtractedPrice(null);
       setAiStatusHint('');
+      setAiMissingLocation({ gov: false, region: false });
       setSearchQuery('');
 
     } catch (err) {
@@ -909,8 +969,8 @@ function QuickEntryContent() {
             >
               {isAiParsing
                 ? '⏳ جاري الاستخراج بالذكاء...'
-                : aiParseSuccess && !aiOrderText.trim()
-                  ? '✅ تم استخراج وتعبئة الطلب'
+                : aiParseSuccess
+                  ? '✅ تم الاستخراج (إعادة استخراج)'
                   : '⚡ استخراج وتعبئة الحقول تلقائياً'}
             </button>
 
@@ -944,6 +1004,7 @@ function QuickEntryContent() {
           <div className={styles.formGroup}>
             <div className={styles.dropdownContainer}>
               <input 
+                id="quickCustomerPhone"
                 type="tel" 
                 name="customerPhone"
                 className={`${styles.input} ${isPhoneInvalid ? styles.inputError : ''}`}
@@ -951,7 +1012,7 @@ function QuickEntryContent() {
                 onChange={handleFormChange}
                 onFocus={() => setShowPhoneDropdown(true)}
                 onBlur={() => setTimeout(() => setShowPhoneDropdown(false), 200)}
-                placeholder="رقم هاتف الزبون *"
+                placeholder="رقم هاتف الزبون * (07XXXXXXXXX)"
                 autoComplete="off"
               />
               {/* Only show past customer matching if it is an internal employee, not a public customer */}
@@ -977,7 +1038,29 @@ function QuickEntryContent() {
                 </ul>
               )}
             </div>
-            {isPhoneInvalid && <span className={styles.errorMessage}>رقم هاتف غير صالح</span>}
+            {isPhoneInvalid && (
+              <span
+                className={styles.errorMessage}
+                style={{
+                  display: 'block',
+                  marginTop: '6px',
+                  color: '#f87171',
+                  fontWeight: 700,
+                  fontSize: '0.84rem',
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                  padding: '6px 10px',
+                  borderRadius: '8px'
+                }}
+              >
+                {phoneValidation.error}
+              </span>
+            )}
+            {!isPhoneInvalid && phoneValidation.isValid && (
+              <span style={{ display: 'block', marginTop: '4px', color: '#34d399', fontWeight: 700, fontSize: '0.78rem' }}>
+                ✓ رقم هاتف صحيح (11 رقماً)
+              </span>
+            )}
           </div>
 
 
@@ -988,6 +1071,7 @@ function QuickEntryContent() {
                 type="text" 
                 name="governorate"
                 className={`${styles.input} ${isFieldInvalid('governorate') ? styles.inputError : ''}`}
+                style={showGovMissingWarning ? { borderColor: '#f59e0b', boxShadow: '0 0 0 2px rgba(245, 158, 11, 0.25)' } : undefined}
                 value={formData.governorate}
                 onChange={(e) => {
                   handleFormChange(e);
@@ -995,7 +1079,7 @@ function QuickEntryContent() {
                 }}
                 onFocus={() => setShowGovDropdown(true)}
                 onBlur={() => setTimeout(() => setShowGovDropdown(false), 200)}
-                placeholder="المحافظة *"
+                placeholder="المحافظة"
                 autoComplete="off"
               />
               {showGovDropdown && (
@@ -1017,6 +1101,23 @@ function QuickEntryContent() {
                 </ul>
               )}
             </div>
+            {showGovMissingWarning && (
+              <span
+                style={{
+                  display: 'block',
+                  marginTop: '6px',
+                  color: '#fbbf24',
+                  fontWeight: 700,
+                  fontSize: '0.84rem',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.4)',
+                  padding: '6px 10px',
+                  borderRadius: '8px'
+                }}
+              >
+                ⚠️ تحذير: المحافظة غير موجودة في الطلب
+              </span>
+            )}
           </div>
 
           <div className={styles.formGroup}>
@@ -1024,22 +1125,59 @@ function QuickEntryContent() {
               type="text" 
               name="region"
               className={`${styles.input} ${isFieldInvalid('region') ? styles.inputError : ''}`}
+              style={showRegionMissingWarning ? { borderColor: '#f59e0b', boxShadow: '0 0 0 2px rgba(245, 158, 11, 0.25)' } : undefined}
               value={formData.region}
               onChange={handleFormChange}
-              placeholder="المنطقة / العنوان بالتفصيل *"
+              placeholder="المنطقة / العنوان بالتفصيل"
             />
+            {showRegionMissingWarning && (
+              <span
+                style={{
+                  display: 'block',
+                  marginTop: '6px',
+                  color: '#fbbf24',
+                  fontWeight: 700,
+                  fontSize: '0.84rem',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.4)',
+                  padding: '6px 10px',
+                  borderRadius: '8px'
+                }}
+              >
+                ⚠️ تحذير: المنطقة غير موجودة في الطلب
+              </span>
+            )}
           </div>
 
           <div className={styles.formGroup}>
              <input 
+              id="quickCustomerPhone2"
               type="tel" 
               name="customerPhone2"
-              className={styles.input}
+              className={`${styles.input} ${isPhone2Invalid ? styles.inputError : ''}`}
               value={formData.customerPhone2}
               onChange={handleFormChange}
               placeholder="رقم هاتف إضافي (اختياري)"
               autoComplete="off"
             />
+            {isPhone2Invalid && (
+              <span
+                className={styles.errorMessage}
+                style={{
+                  display: 'block',
+                  marginTop: '6px',
+                  color: '#f87171',
+                  fontWeight: 700,
+                  fontSize: '0.82rem',
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                  padding: '6px 10px',
+                  borderRadius: '8px'
+                }}
+              >
+                {phone2Validation.error}
+              </span>
+            )}
           </div>
           
           <div className={styles.formGroup}>
@@ -1110,7 +1248,7 @@ function QuickEntryContent() {
                 <div key={product.id} className={styles.productCard}>
                   <div className={styles.productMeta}>
                     <span className={styles.productName}>{product.name}</span>
-                    <span className={styles.productPrice}>{price.toLocaleString()} د.ع</span>
+                    <span className={styles.productPrice} dir="ltr" style={{ fontFamily: 'system-ui, sans-serif' }}>{price.toLocaleString('en-US')} د.ع</span>
                     <span className={`${styles.productStock} ${stockCount <= 0 ? styles.outOfStock : ''}`}>
                       {stockCount > 0 ? `متوفر: ${stockCount}` : 'طلب مسبق'}
                     </span>
@@ -1164,8 +1302,8 @@ function QuickEntryContent() {
                 <div key={item.id} className={styles.cartItem}>
                   <div className={styles.cartItemInfo}>
                     <span className={styles.cartItemName}>{item.product.name}</span>
-                    <span className={styles.cartItemPrice}>
-                      {(item.unitPrice * item.quantity).toLocaleString()} د.ع
+                    <span className={styles.cartItemPrice} dir="ltr" style={{ fontFamily: 'system-ui, sans-serif' }}>
+                      {(item.unitPrice * item.quantity).toLocaleString('en-US')} د.ع
                     </span>
                   </div>
                   <div className={styles.cartControls}>
@@ -1188,12 +1326,23 @@ function QuickEntryContent() {
           <span className={styles.totalLabel}>المجموع الإجمالي</span>
           <div className={styles.totalInputWrapper}>
             <input 
-              type="number"
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
               className={styles.totalInput}
-              value={isTotalOverridden ? customTotalAmount : calculatedTotal}
+              style={{ fontFamily: 'system-ui, sans-serif', textAlign: 'right' }}
+              value={
+                isTotalOverridden
+                  ? (customTotalAmount !== '' ? new Intl.NumberFormat('en-US').format(Number(customTotalAmount)) : '')
+                  : new Intl.NumberFormat('en-US').format(calculatedTotal)
+              }
               onChange={(e) => {
+                const eng = e.target.value
+                  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString())
+                  .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString());
+                const numericVal = eng.replace(/[^0-9]/g, '');
                 setIsTotalOverridden(true);
-                setCustomTotalAmount(e.target.value);
+                setCustomTotalAmount(numericVal);
               }}
               placeholder="0"
             />

@@ -1119,6 +1119,8 @@ export default function App() {
   const [aiParseSuccess, setAiParseSuccess] = useState(false);
   const [aiExtractedPrice, setAiExtractedPrice] = useState(null);
   const [aiStatusHint, setAiStatusHint] = useState('');
+  const [aiMissingGov, setAiMissingGov] = useState(false);
+  const [aiMissingRegion, setAiMissingRegion] = useState(false);
   const [ordersFilter, setOrdersFilter] = useState('all');
   const [ordersSearchQuery, setOrdersSearchQuery] = useState('');
   const [advSearchGov, setAdvSearchGov] = useState('');
@@ -1134,6 +1136,7 @@ export default function App() {
   const [isSearchModalVisible, setIsSearchModalVisible] = useState(false);
   const [selectedGridStatus, setSelectedGridStatus] = useState(null);
   const [advancedSearchResults, setAdvancedSearchResults] = useState([]);
+  const [isAdvSearching, setIsAdvSearching] = useState(false);
   const [advSearchStatus, setAdvSearchStatus] = useState('');
   const [showStatusDropdown, setShowStatusDropdown] = useState(false);
 
@@ -1185,114 +1188,178 @@ export default function App() {
       return;
     }
 
-    let serverMatches = [];
-    if (adminUid && (advSearchReceipt?.trim() || advSearchPhone?.trim())) {
-      try {
-        if (advSearchReceipt?.trim()) {
-          const term = advSearchReceipt.trim();
-          const qReceipt = fsQuery(collection(db, 'users', adminUid, 'orders'), where('receiptNumber', '==', term));
-          const snapR = await getDocs(qReceipt);
-          snapR.forEach(d => serverMatches.push({ id: d.id, ...d.data() }));
-
-          if (serverMatches.length === 0) {
-            const docRef = doc(db, 'users', adminUid, 'orders', term);
-            const docSnap = await getDoc(docRef);
-            if (docSnap.exists()) serverMatches.push({ id: docSnap.id, ...docSnap.data() });
-          }
+    setIsAdvSearching(true);
+    try {
+      const serverMatchesMap = new Map();
+      const ordersCol = adminUid ? collection(db, 'users', adminUid, 'orders') : null;
+      const addServerDoc = (docSnap) => {
+        const data = docSnap.data();
+        if (data?.isDeleted === true) return;
+        if (!serverMatchesMap.has(docSnap.id)) {
+          serverMatchesMap.set(docSnap.id, { id: docSnap.id, ...data });
         }
+      };
 
-        if (advSearchPhone?.trim()) {
-          const termP = advSearchPhone.trim();
-          const qPhone = fsQuery(collection(db, 'users', adminUid, 'orders'), where('customerPhone', '==', termP));
-          const snapP = await getDocs(qPhone);
-          snapP.forEach(d => {
-            if (!serverMatches.some(m => m.id === d.id)) {
-              serverMatches.push({ id: d.id, ...d.data() });
+      if (ordersCol) {
+        try {
+          if (advSearchReceipt?.trim()) {
+            const term = advSearchReceipt.trim();
+            const qReceipt = fsQuery(ordersCol, where('receiptNumber', '==', term));
+            const snapR = await getDocs(qReceipt);
+            snapR.forEach(addServerDoc);
+
+            if (serverMatchesMap.size === 0) {
+              const docRef = doc(db, 'users', adminUid, 'orders', term);
+              const docSnap = await getDoc(docRef);
+              if (docSnap.exists()) addServerDoc(docSnap);
             }
-          });
+          }
+
+          if (advSearchPhone?.trim()) {
+            const termP = advSearchPhone.trim();
+            const qPhone = fsQuery(ordersCol, where('customerPhone', '==', termP));
+            const snapP = await getDocs(qPhone);
+            snapP.forEach(addServerDoc);
+          }
+
+          // Query Firestore by date range whenever Month, Year, or From/To Date is selected
+          let queryStart = null;
+          let queryEnd = null;
+          const now = new Date();
+
+          if (advSearchDateFrom || advSearchDateTo) {
+            if (advSearchDateFrom) {
+              queryStart = new Date(advSearchDateFrom);
+              queryStart.setHours(0, 0, 0, 0);
+            } else {
+              const refTo = new Date(advSearchDateTo);
+              queryStart = new Date(refTo.getFullYear() - 1, 0, 1, 0, 0, 0, 0);
+            }
+            if (advSearchDateTo) {
+              queryEnd = new Date(advSearchDateTo);
+              queryEnd.setHours(23, 59, 59, 999);
+            } else {
+              queryEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+            }
+          } else if (advSearchMonth && advSearchMonth.trim()) {
+            const targetMonthNum = parseInt(advSearchMonth, 10);
+            const targetYearNum = advSearchYear && advSearchYear.trim()
+              ? parseInt(advSearchYear, 10)
+              : (targetMonthNum > (now.getMonth() + 1) ? now.getFullYear() - 1 : now.getFullYear());
+            queryStart = new Date(targetYearNum, targetMonthNum - 1, 1, 0, 0, 0, 0);
+            queryEnd = new Date(targetYearNum, targetMonthNum, 0, 23, 59, 59, 999);
+          } else if (advSearchYear && advSearchYear.trim()) {
+            const targetYearNum = parseInt(advSearchYear, 10);
+            queryStart = new Date(targetYearNum, 0, 1, 0, 0, 0, 0);
+            queryEnd = new Date(targetYearNum, 11, 31, 23, 59, 59, 999);
+          }
+
+          if (queryStart && queryEnd) {
+            const qDate = fsQuery(
+              ordersCol,
+              where('date', '>=', Timestamp.fromDate(queryStart)),
+              where('date', '<=', Timestamp.fromDate(queryEnd)),
+              orderBy('date', 'desc')
+            );
+            const snapDate = await getDocs(qDate);
+            snapDate.forEach(addServerDoc);
+          } else if (!advSearchReceipt?.trim() && !advSearchPhone?.trim() && advSearchStatus?.trim()) {
+            // If searching by status only (without date/receipt/phone), pull recent matching orders from server
+            const qStatus = fsQuery(ordersCol, where('status', '==', advSearchStatus), limit(1500));
+            const snapStatus = await getDocs(qStatus);
+            snapStatus.forEach(addServerDoc);
+          }
+        } catch (e) {
+          console.log('Server search in advSearch error:', e);
         }
-      } catch (e) {
-        console.log('Server search in advSearch error:', e);
       }
+
+      // Combine local orders with any server matches to guarantee complete search
+      const combinedOrdersMap = new Map();
+      orders.forEach(o => { if (o.isDeleted !== true) combinedOrdersMap.set(o.id, o); });
+      serverMatchesMap.forEach((o, id) => combinedOrdersMap.set(id, o));
+      const combinedOrders = Array.from(combinedOrdersMap.values());
+
+      const result = combinedOrders.filter((ord) => {
+        let match = true;
+
+        if (advSearchGov && advSearchGov.trim()) {
+          if (!String(ord.governorate || '').toLowerCase().includes(advSearchGov.toLowerCase().trim())) match = false;
+        }
+
+        if (advSearchName && advSearchName.trim()) {
+          const term = advSearchName.toLowerCase().trim();
+          const cName = String(ord.customerName || ord.systemUser || ord.employeeName || '').toLowerCase();
+          if (!cName.includes(term)) match = false;
+        }
+
+        const orderDateObj = parseOrderDate(ord);
+        const isValidDate = orderDateObj && !isNaN(orderDateObj.getTime());
+
+        if (advSearchMonth && advSearchMonth.trim()) {
+          if (!isValidDate) {
+            match = false;
+          } else {
+            const orderMonth = String(orderDateObj.getMonth() + 1).padStart(2, '0');
+            if (orderMonth !== String(advSearchMonth).padStart(2, '0')) match = false;
+          }
+        }
+        if (advSearchYear && advSearchYear.trim()) {
+          if (!isValidDate) {
+            match = false;
+          } else {
+            const orderYear = String(orderDateObj.getFullYear());
+            if (orderYear !== String(advSearchYear).trim()) match = false;
+          }
+        }
+        if (advSearchDateFrom || advSearchDateTo) {
+          if (isValidDate) {
+            if (advSearchDateFrom) {
+              const f = new Date(advSearchDateFrom);
+              f.setHours(0, 0, 0, 0);
+              if (orderDateObj < f) match = false;
+            }
+            if (advSearchDateTo) {
+              const t = new Date(advSearchDateTo);
+              t.setHours(23, 59, 59, 999);
+              if (orderDateObj > t) match = false;
+            }
+          } else {
+            match = false;
+          }
+        }
+
+        if (advSearchReceipt && advSearchReceipt.trim()) {
+          const rTerm = advSearchReceipt.toLowerCase().trim();
+          const recNum = String(ord.receiptNumber || '').toLowerCase();
+          const ordId = String(ord.id || '').toLowerCase();
+          if (!recNum.includes(rTerm) && !ordId.includes(rTerm)) match = false;
+        }
+
+        if (advSearchPhone && advSearchPhone.trim()) {
+          const p1 = String(ord.customerPhone || '').toLowerCase();
+          const p2 = String(ord.customerPhone2 || '').toLowerCase();
+          const term = advSearchPhone.toLowerCase().trim();
+          if (!p1.includes(term) && !p2.includes(term)) match = false;
+        }
+
+        if (advSearchStatus && advSearchStatus.trim()) {
+          if (ord.status !== advSearchStatus) match = false;
+        }
+
+        return match;
+      });
+
+      result.sort((a, b) => {
+        const da = parseOrderDate(a)?.getTime() || 0;
+        const dbTime = parseOrderDate(b)?.getTime() || 0;
+        return dbTime - da;
+      });
+
+      setAdvancedSearchResults(result);
+    } finally {
+      setIsAdvSearching(false);
     }
-
-    // Combine local orders with any server matches to guarantee complete search
-    const combinedOrdersMap = new Map();
-    orders.forEach(o => combinedOrdersMap.set(o.id, o));
-    serverMatches.forEach(o => combinedOrdersMap.set(o.id, o));
-    const combinedOrders = Array.from(combinedOrdersMap.values());
-
-    const result = combinedOrders.filter((ord) => {
-      let match = true;
-      
-      if (advSearchGov && advSearchGov.trim()) {
-        if (!String(ord.governorate || '').toLowerCase().includes(advSearchGov.toLowerCase().trim())) match = false;
-      }
-
-      if (advSearchName && advSearchName.trim()) {
-        const term = advSearchName.toLowerCase().trim();
-        const cName = String(ord.customerName || ord.systemUser || ord.employeeName || '').toLowerCase();
-        if (!cName.includes(term)) match = false;
-      }
-      
-      const orderDateObj = parseOrderDate(ord);
-      const isValidDate = orderDateObj && !isNaN(orderDateObj.getTime());
-      
-      if (advSearchMonth && advSearchMonth.trim()) {
-        if (!isValidDate) {
-          match = false;
-        } else {
-          const orderMonth = String(orderDateObj.getMonth() + 1).padStart(2, '0');
-          if (orderMonth !== String(advSearchMonth).padStart(2, '0')) match = false;
-        }
-      }
-      if (advSearchYear && advSearchYear.trim()) {
-        if (!isValidDate) {
-          match = false;
-        } else {
-          const orderYear = String(orderDateObj.getFullYear());
-          if (orderYear !== String(advSearchYear).trim()) match = false;
-        }
-      }
-      if (advSearchDateFrom || advSearchDateTo) {
-        if (isValidDate) {
-          if (advSearchDateFrom) {
-             const f = new Date(advSearchDateFrom); 
-             f.setHours(0, 0, 0, 0);
-             if (orderDateObj < f) match = false;
-          }
-          if (advSearchDateTo) {
-             const t = new Date(advSearchDateTo); 
-             t.setHours(23, 59, 59, 999);
-             if (orderDateObj > t) match = false;
-          }
-        } else {
-          match = false;
-        }
-      }
-      
-      if (advSearchReceipt && advSearchReceipt.trim()) {
-        const rTerm = advSearchReceipt.toLowerCase().trim();
-        const recNum = String(ord.receiptNumber || '').toLowerCase();
-        const ordId = String(ord.id || '').toLowerCase();
-        if (!recNum.includes(rTerm) && !ordId.includes(rTerm)) match = false;
-      }
-      
-      if (advSearchPhone && advSearchPhone.trim()) {
-        const p1 = String(ord.customerPhone || '').toLowerCase();
-        const p2 = String(ord.customerPhone2 || '').toLowerCase();
-        const term = advSearchPhone.toLowerCase().trim();
-        if (!p1.includes(term) && !p2.includes(term)) match = false;
-      }
-      
-      if (advSearchStatus && advSearchStatus.trim()) {
-        if (ord.status !== advSearchStatus) match = false;
-      }
-      
-      return match;
-    });
-
-    setAdvancedSearchResults(result);
   };
 
   const handleServerSearch = async () => {
@@ -1878,9 +1945,25 @@ export default function App() {
     setAiStatusHint('');
     Keyboard.dismiss();
 
+    // Reset ALL previous order fields immediately so editing/re-pasting starts like a brand-new order
+    setHasAttemptedSubmit(false);
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerPhone2('');
+    setGovernorate('');
+    setRegion('');
+    setNotes('');
+    setFbLoginId('');
+    setAiExtractedPrice(null);
+    setCustomTotalAmount(null);
+    setAiMissingGov(false);
+    setAiMissingRegion(false);
+    setOrdersMatches([]);
+
     try {
       const res = await fetch(AI_PARSE_API_URL, {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: textToParse })
       });
@@ -1892,19 +1975,24 @@ export default function App() {
 
       const d = resJson.data || {};
 
-      // Map API governorate (e.g. "ديالى (بعقوبة)") cleanly to mobile governoratesList
+      // Map API governorate (e.g. "ديالى (بعقوبة)") cleanly to mobile governoratesList (never guess if missing)
       const rawGov = String(d.governorate || '').trim();
-      const matchedGov = governoratesList.find((g) => {
-        return rawGov.includes(g) || g.includes(rawGov);
-      }) || rawGov.split(' (')[0] || '';
+      const matchedGov = rawGov
+        ? (governoratesList.find((g) => {
+            return rawGov.includes(g) || g.includes(rawGov);
+          }) || rawGov.split(' (')[0])
+        : '';
+      const extractedRegion = String(d.region || '').trim();
 
       // Cleanly replace all fields so old order data never leaks
       setCustomerName(d.customerName || '');
       setCustomerPhone(d.customerPhone || '');
       setCustomerPhone2(d.customerPhone2 || '');
       setGovernorate(matchedGov);
-      setRegion(d.region || '');
+      setRegion(extractedRegion);
       setNotes(d.notes || '');
+      setAiMissingGov(!matchedGov);
+      setAiMissingRegion(!extractedRegion);
 
       const parsedPrice = Number(d.totalPrice) || 0;
       if (parsedPrice > 0) {
@@ -1915,7 +2003,6 @@ export default function App() {
         setCustomTotalAmount(null);
       }
 
-      setAiOrderText('');
       if (resJson.aiWarning) {
         setAiParseSuccess(false);
         setAiStatusHint('⚠️ ' + resJson.aiWarning);
@@ -1923,7 +2010,7 @@ export default function App() {
         setAiParseSuccess(true);
         setAiStatusHint(
           parsedPrice > 0
-            ? `✅ تم الاستخراج بالذكاء — السعر: ${parsedPrice.toLocaleString()} د.ع`
+            ? `✅ تم الاستخراج بالذكاء — السعر: ${parsedPrice.toLocaleString('en-US')} د.ع`
             : '✅ تم استخراج وتعبئة البيانات بنجاح'
         );
         try { Vibration.vibrate(35); } catch (_) {}
@@ -1955,8 +2042,63 @@ export default function App() {
     }
   };
 
+  const normalizeAndValidateIraqiPhone = (raw) => {
+    if (raw === null || raw === undefined || String(raw).trim() === '') {
+      return { phone: '', isValid: false, length: 0, error: '⚠️ يرجى إدخال رقم الهاتف (11 رقماً يبدأ بـ 07)' };
+    }
+    let digits = String(raw)
+      .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString())
+      .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString())
+      .replace(/\D/g, '');
+    let hadCountryCode = false;
+    if (digits.startsWith('00964') && digits.length >= 6) {
+      digits = digits.slice(5);
+      hadCountryCode = true;
+    } else if (digits.startsWith('964') && digits.length >= 5) {
+      digits = digits.slice(3);
+      hadCountryCode = true;
+    }
+    if ((hadCountryCode && digits.startsWith('7')) || (digits.startsWith('7') && digits.length === 10)) {
+      digits = '0' + digits;
+    }
+    const len = digits.length;
+    const startsWith07 = digits.startsWith('07');
+    if (len === 0) {
+      return { phone: '', isValid: false, length: 0, error: '⚠️ يرجى إدخال رقم الهاتف (11 رقماً يبدأ بـ 07)' };
+    }
+    if (!startsWith07) {
+      return {
+        phone: digits,
+        isValid: false,
+        length: len,
+        error: len === 11
+          ? '⚠️ خطأ في رقم الهاتف: يجب أن يبدأ بـ 07 ويتكون من 11 رقماً'
+          : `⚠️ يجب أن يبدأ رقم الهاتف بـ 07 ويتكون من 11 رقماً (حالياً ${len} أرقام)`
+      };
+    }
+    if (len < 11) {
+      const missing = 11 - len;
+      return {
+        phone: digits,
+        isValid: false,
+        length: len,
+        error: `⚠️ نقص برقم الهاتف: ${len} أرقام فقط (ناقص ${missing} ${missing === 1 ? 'رقم' : 'أرقام'} — المطلوب 11 رقماً)`
+      };
+    }
+    if (len > 11) {
+      const extra = len - 11;
+      return {
+        phone: digits,
+        isValid: false,
+        length: len,
+        error: `⚠️ زيادة برقم الهاتف: ${len} رقماً (زائد ${extra} ${extra === 1 ? 'رقم' : 'أرقام'} — المطلوب 11 رقماً فقط)`
+      };
+    }
+    return { phone: digits, isValid: true, length: 11, error: '' };
+  };
+
   const isValidPhoneNumber = (phone) => {
-    return /^(\+?\d{10,15})$/.test(phone.replace(/\s+/g, ''));
+    return normalizeAndValidateIraqiPhone(phone).isValid;
   };
 
   const handleAuthSubmit = async () => {
@@ -2315,14 +2457,17 @@ export default function App() {
       return;
     }
 
-    if (
-      
-      !isValidPhoneNumber(customerPhone) ||
-      governorate.trim() === '' ||
-      region.trim() === ''
-    ) {
-      setAlertModal({ visible: true, message: 'يرجى ملء كافة البيانات المطلوبة للزبون.' });
+    const phoneCheck = normalizeAndValidateIraqiPhone(customerPhone);
+    if (!phoneCheck.isValid) {
+      setAlertModal({ visible: true, message: phoneCheck.error });
       return;
+    }
+    if (customerPhone2.trim()) {
+      const phone2Check = normalizeAndValidateIraqiPhone(customerPhone2);
+      if (!phone2Check.isValid) {
+        setAlertModal({ visible: true, message: 'الهاتف الإضافي: ' + phone2Check.error });
+        return;
+      }
     }
 
     if (cart.length === 0) {
@@ -2485,6 +2630,8 @@ export default function App() {
       setAiParseSuccess(false);
       setAiExtractedPrice(null);
       setAiStatusHint('');
+      setAiMissingGov(false);
+      setAiMissingRegion(false);
       setHasAttemptedSubmit(false);
 
     } catch (err) {
@@ -2586,14 +2733,17 @@ export default function App() {
       setAlertModal({ visible: true, message: 'يرجى اختيار الموظف أولاً.' });
       return;
     }
-    if (
-      
-      !isValidPhoneNumber(customerPhone) ||
-      governorate.trim() === '' ||
-      region.trim() === ''
-    ) {
-      setAlertModal({ visible: true, message: 'يرجى ملء كافة البيانات المطلوبة للزبون.' });
+    const phoneCheck = normalizeAndValidateIraqiPhone(customerPhone);
+    if (!phoneCheck.isValid) {
+      setAlertModal({ visible: true, message: phoneCheck.error });
       return;
+    }
+    if (customerPhone2.trim()) {
+      const phone2Check = normalizeAndValidateIraqiPhone(customerPhone2);
+      if (!phone2Check.isValid) {
+        setAlertModal({ visible: true, message: 'الهاتف الإضافي: ' + phone2Check.error });
+        return;
+      }
     }
     if (cart.length === 0) {
       setAlertModal({ visible: true, message: 'سلة المشتريات فارغة!' });
@@ -3933,7 +4083,7 @@ export default function App() {
                       fontSize: 14
                     }}
                   >
-                    {aiParseSuccess && !aiOrderText.trim() ? '✅ تم استخراج وتعبئة الطلب' : '⚡ استخراج وتعبئة الحقول تلقائياً'}
+                    {aiParseSuccess ? '✅ تم الاستخراج (إعادة استخراج)' : '⚡ استخراج وتعبئة الحقول تلقائياً'}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -3955,39 +4105,86 @@ export default function App() {
               )}
             </View>
 
+            {/* Customer Name (Optional) */}
+            <View style={styles.formGroup}>
+              <TextInput
+                style={styles.input}
+                value={customerName}
+                onChangeText={setCustomerName}
+                placeholder="اسم الزبون (اختياري)"
+                placeholderTextColor={isLightMode ? '#94a3b8' : 'rgba(255,255,255,0.35)'}
+              />
+            </View>
+
             {/* Governorate Modal Selector */}
             <View style={styles.formGroup}>
               <TouchableOpacity 
-                style={[styles.modalTrigger, isFieldInvalid(governorate) && styles.inputError]}
+                style={[
+                  styles.modalTrigger,
+                  aiMissingGov && !governorate.trim() && { borderColor: '#f59e0b', borderWidth: 1.5 }
+                ]}
                 onPress={() => setGovModalVisible(true)}
               >
                 <Text style={governorate ? styles.triggerText : styles.triggerPlaceholder}>
-                  {governorate || "المحافظة *"}
+                  {governorate || "المحافظة"}
                 </Text>
               </TouchableOpacity>
+              {aiMissingGov && !governorate.trim() && (
+                <View style={{ marginTop: 6, backgroundColor: 'rgba(245, 158, 11, 0.14)', borderWidth: 1, borderColor: 'rgba(245, 158, 11, 0.45)', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 }}>
+                  <Text style={{ color: isLightMode ? '#b45309' : '#fbbf24', fontSize: 12.5, fontWeight: 'bold', textAlign: 'right' }}>
+                    ⚠️ تحذير: المحافظة غير موجودة في الطلب
+                  </Text>
+                </View>
+              )}
             </View>
 
             {/* Region */}
             <View style={styles.formGroup}>
               <TextInput 
-                style={[styles.input, isFieldInvalid(region) && styles.inputError]}
+                style={[
+                  styles.input,
+                  aiMissingRegion && !region.trim() && { borderColor: '#f59e0b', borderWidth: 1.5 }
+                ]}
                 value={region}
                 onChangeText={setRegion}
-                placeholder="المنطقة / العنوان بالتفصيل *"
+                placeholder="المنطقة / العنوان بالتفصيل"
                 placeholderTextColor="rgba(255,255,255,0.3)"
               />
+              {aiMissingRegion && !region.trim() && (
+                <View style={{ marginTop: 6, backgroundColor: 'rgba(245, 158, 11, 0.14)', borderWidth: 1, borderColor: 'rgba(245, 158, 11, 0.45)', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 }}>
+                  <Text style={{ color: isLightMode ? '#b45309' : '#fbbf24', fontSize: 12.5, fontWeight: 'bold', textAlign: 'right' }}>
+                    ⚠️ تحذير: المنطقة غير موجودة في الطلب
+                  </Text>
+                </View>
+              )}
             </View>
 
             {/* Input Phone */}
             <View style={styles.formGroup}>
-              <TextInput 
-                style={[styles.input, isFieldInvalid(customerPhone, 'phone') && styles.inputError]}
-                value={customerPhone}
-                onChangeText={setCustomerPhone}
-                placeholder="رقم هاتف الزبون *"
-                keyboardType="phone-pad"
-                placeholderTextColor="rgba(255,255,255,0.3)"
-              />
+              {(() => {
+                const phoneCheck = normalizeAndValidateIraqiPhone(customerPhone);
+                const showPhoneErr = (customerPhone.trim().length > 0 || hasAttemptedSubmit) && !phoneCheck.isValid;
+                return (
+                  <>
+                    <TextInput 
+                      style={[styles.input, showPhoneErr && styles.inputError]}
+                      value={customerPhone}
+                      onChangeText={(txt) => setCustomerPhone(normalizeAndValidateIraqiPhone(txt).phone)}
+                      placeholder="رقم هاتف الزبون * (07XXXXXXXXX)"
+                      keyboardType="phone-pad"
+                      placeholderTextColor="rgba(255,255,255,0.3)"
+                    />
+                    {showPhoneErr && (
+                      <View style={{ marginTop: 6, backgroundColor: 'rgba(239, 68, 68, 0.14)', borderWidth: 1, borderColor: 'rgba(239, 68, 68, 0.4)', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 }}>
+                        <Text style={{ color: '#f87171', fontSize: 12.5, fontWeight: 'bold', textAlign: 'right' }}>{phoneCheck.error}</Text>
+                      </View>
+                    )}
+                    {!showPhoneErr && phoneCheck.isValid && (
+                      <Text style={{ marginTop: 4, color: '#10b981', fontSize: 12, fontWeight: 'bold', textAlign: 'right' }}>✓ رقم هاتف صحيح (11 رقماً)</Text>
+                    )}
+                  </>
+                );
+              })()}
               {filteredCustomersByPhone.length > 0 && (
                 <View style={styles.phoneDropdown}>
                   {filteredCustomersByPhone.map((c) => (
@@ -4002,6 +4199,31 @@ export default function App() {
                   ))}
                 </View>
               )}
+            </View>
+
+            {/* Secondary Phone (Optional) */}
+            <View style={styles.formGroup}>
+              {(() => {
+                const phone2Check = customerPhone2.trim() ? normalizeAndValidateIraqiPhone(customerPhone2) : { isValid: true, error: '' };
+                const showPhone2Err = customerPhone2.trim().length > 0 && !phone2Check.isValid;
+                return (
+                  <>
+                    <TextInput
+                      style={[styles.input, showPhone2Err && styles.inputError]}
+                      value={customerPhone2}
+                      onChangeText={(txt) => setCustomerPhone2(normalizeAndValidateIraqiPhone(txt).phone)}
+                      placeholder="رقم هاتف ثاني للزبون (اختياري)"
+                      keyboardType="phone-pad"
+                      placeholderTextColor={isLightMode ? '#94a3b8' : 'rgba(255,255,255,0.35)'}
+                    />
+                    {showPhone2Err && (
+                      <View style={{ marginTop: 6, backgroundColor: 'rgba(239, 68, 68, 0.14)', borderWidth: 1, borderColor: 'rgba(239, 68, 68, 0.4)', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 }}>
+                        <Text style={{ color: '#f87171', fontSize: 12.5, fontWeight: 'bold', textAlign: 'right' }}>{phone2Check.error}</Text>
+                      </View>
+                    )}
+                  </>
+                );
+              })()}
             </View>
 
             {/* Notes */}
@@ -4497,6 +4719,17 @@ export default function App() {
             {(() => {
               // Only filter if at least one field is filled
               const hasSearchCriteria = !!(advSearchGov || advSearchMonth || advSearchYear || advSearchDateFrom || advSearchDateTo || advSearchReceipt || advSearchPhone || advSearchStatus);
+
+              if (isAdvSearching) {
+                return (
+                  <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 60 }}>
+                    <ActivityIndicator size="large" color={isLightMode ? '#3b82f6' : '#a855f7'} />
+                    <Text style={{ marginTop: 14, color: isLightMode ? '#475569' : '#cbd5e1', fontSize: 15, fontWeight: 'bold', fontFamily: Platform.OS === 'ios' ? 'Cairo' : 'normal' }}>
+                      جاري جلب الطلبات من السيرفر...
+                    </Text>
+                  </View>
+                );
+              }
 
               if (!hasSearchCriteria) {
                 return (

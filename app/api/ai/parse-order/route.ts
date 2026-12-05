@@ -1,25 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { normalizeAndValidateIraqiPhone } from '../../../../lib/iraqiPhone';
 
 const SYSTEM_INSTRUCTION = `
 أنت مساعد ذكي فائق الدقة مخصص لمنظومة إدارة طلبات التجارة الإلكترونية والمخازن في العراق (منصة منسا).
 مهمتك: تحليل رسالة أو محادثة الزبون العراقي واستخراج بيانات الشحن بدقة 100% بدون إهمال أي معلومة.
 
 قواعد صارمة جداً:
-1. "customerName": استخرج اسم الزبون دائماً وبأقصى دقة مهما كان شكله في الرسالة:
-   - اسم كامل/ثنائي/ثلاثي: مثل "عباس العبيدي"، "علي جاسم"، "نور الهدى محمد".
-   - اسم مفرد واحد: مثل "أحمد"، "فاطمة"، "ميمي"، "علاوي"، "حيدر"، "سارة"، "نور"، "مصطفى".
+1. "customerName": استخرج اسم الزبون أو يوزر حسابه دائماً وبأقصى دقة مهما كان شكله، ونزّله **كما هو حرفياً بدون فصل أو تعديل أو ترجمة**:
+   - اسم كامل/ثنائي/ثلاثي/مركب: مثل "عباس العبيدي"، "علي جاسم"، "نور الهدى محمد" (لا تفصل الاسم المركب أو المدمج أبداً، نزّله كاملاً كما هو).
+   - اسم مفرد واحد: مثل "أحمد"، "فاطمة"، "ميمي"، "علاوي"، "حيدر"، "سارة"، "نور".
    - كنية أو لقب عراقي: مثل "أم علي"، "ام سجاد"، "أبو حسين"، "ابو فهد"، "حجي كريم"، "ست مريم"، "الأخ كرار".
-   - اسم بالإنجليزية أو اسم صفحة/حساب شخصي: مثل "Ali"، "Mimi"، "Zainab Ahmed".
-   - سواء جاء في سطر لوحده، أو بعد كلمة ("الاسم:"، "باسم"، "الزبون:")، أو مدمجاً بنفس سطر العنوان/الهاتف (مثال: "ام علي النجف حي النداء 07712345678 25" => "customerName": "ام علي").
-   - لا تضع اسم الشخص في "region" أو "notes" أبداً، ولا تحذفه!
-   - اتركه فارغاً "" فقط إذا لم يُذكر أي اسم أو كنية لشخص في الرسالة نهائياً. لا تضع فيه كلمات التحية أو التأكيد ("تمام"، "اوكي"، "حجز"، "اريد"، "السلام عليكم"، "مشكور") ولا أسماء المحافظات أو الأحياء أو المنتجات.
-2. "governorate": يجب أن تكون المحافظة العراقية حصراً مطابقة لإحدى المحافظات الـ 18 التالية بالصيغة المحددة:
+   - أي يوزر أو اسم إنجليزي مخربط أو اسم حساب إنستغرام/تيك توك/فيسبوك (حتى لو يحتوي أرقام أو نقاط أو شرطات أو رموز أو حروف عشوائية): مثل "ali_99x"، "user.iq2025"، "mimi__07"، "x_king_iq"، "@noor_98"، "hsn_q88" — نزّله **بنفس حروفه ورموزه كما هو بالضبط** في "customerName" ولا تحذفه ولا تفصله!
+   - لا تضع اسم أو يوزر الزبون في "region" أو "notes" أبداً!
+   - اتركه فارغاً "" فقط إذا لم يُذكر أي اسم أو كنية أو يوزر حساب في الرسالة نهائياً. لا تضع فيه كلمات التأكيد أو التحية ("تمام"، "اوكي"، "حجز"، "اريد"، "السلام عليكم"، "مشكور") ولا أسماء المحافظات أو الأحياء أو المنتجات.
+2. "governorate": المحافظة العراقية حصراً من القائمة الـ 18 التالية فقط:
 ["بغداد", "البصرة", "نينوى (الموصل)", "أربيل", "النجف", "ذي قار (الناصرية)", "كركوك", "الأنبار (الرمادي)", "ديالى (بعقوبة)", "المثنى (السماوة)", "القادسية (الديوانية)", "ميسان (العمارة)", "واسط (الكوت)", "صلاح الدين (تكريت)", "دهوك", "السليمانية", "بابل (الحلة)", "كربلاء"]
-ملاحظة: إذا ذكر الزبون منطقة تابعة لمحافظة (مثل "المشخاب" فالنجف، "الفلوجة" فالأنبار، "قرية الحويش" أو "الخالص" فديالى، "الزبير" فالبصرة، "المنصور" فبغداد).
-3. "region": المنطقة أو الحي أو القرية أو الشارع وأقرب نقطة دالة بدون اسم المحافظة وبدون اسم الزبون (مثال: "قرية الحويش" أو "حي المنصور، قرب مول بابلون").
-4. "customerPhone": رقم الهاتف العراقي الأساسي بدون فواصل، يبدأ بـ 07 ويتكون من 11 رقم، بالأرقام الإنجليزية. لا تدمج السعر مع رقم الهاتف أبداً!
-5. "customerPhone2": الرقم الاحتياطي إن وجد أو فارغ "".
+قاعدة صارمة جداً للمحافظة:
+- اكتب المحافظة **فقط** إذا ذكر الزبون اسم المحافظة أو مركزها الرسمي بشكل صريح ومباشر في الرسالة (مثل: بغداد، البصرة، الموصل/نينوى، أربيل، النجف، الناصرية/ذي قار، كركوك، الأنبار/الرمادي، ديالى/بعقوبة، السماوة/المثنى، الديوانية/القادسية، العمارة/ميسان، الكوت/واسط، تكريت/صلاح الدين، دهوك، السليمانية، الحلة/بابل، كربلاء).
+- **ممنوع تماماً التخمين أو الاستنتاج!** إذا لم يكتب الزبون اسم المحافظة صراحةً (حتى لو ذكر اسم حي أو منطقة أو قضاء مثل "المنصور" أو "الكرادة" أو "الشعب" أو "قضاء الهلال" أو "الحي العسكري" أو لم يذكر عنواناً أصلاً)، اترك "governorate" فارغاً تماماً "" ولا تكتب "بغداد" أو أي محافظة أخرى أبداً!
+3. "region": المنطقة أو الحي أو القرية أو الشارع وأقرب نقطة دالة بدون اسم المحافظة وبدون اسم الزبون (مثال: "قرية الحويش" أو "حي المنصور، قرب مول بابلون"). إذا لم تُذكر أي منطقة أو عنوان تفصيلي في الرسالة، اترك "region" فارغاً تماماً ""!
+4. "customerPhone": رقم الهاتف العراقي الأساسي بدون فواصل بالأرقام الإنجليزية (حوّل الأرقام العربية ٠-٩ إلى إنجليزية وأزل رمز الدولة +964 أو 00964 أو 964 إن وُجد). إذا كان الرقم ناقصاً (مثلاً 10 أرقام مثل 0770360517 أو 9640770360517) استخرجه كما هو بدون أن تضيف أو تخترع أرقاماً ناقصة أبداً! ولا تدمج السعر مع رقم الهاتف أبداً!
+5. "customerPhone2": الرقم الاحتياطي إن وُجد رقم هاتف عراقي **ثانٍ مختلف** عن الرقم الأساسي (حتى لو كان الاختلاف برقماً واحداً فقط ضعه هنا!). أما إذا كان نفس الرقم مكرراً مرتين بالرسالة (مثلاً مرة بالأرقام العربية ومرة بالإنجليزية أو مرة برمز الدولة 964)، فاترك "customerPhone2" فارغاً "".
 6. "totalPrice": السعر كرقم صحيح بالإنجليزية (إذا كتب "25" أو "25 الف" يصبح 25000).
 7. "notes": أي ملاحظات إضافية بخصوص موعد أو طريقة الاستلام أو التوصيل أو المنتج.
 
@@ -28,8 +30,14 @@ const SYSTEM_INSTRUCTION = `
   النتيجة: {"customerName":"ام سجاد","customerPhone":"07712345678","customerPhone2":"","governorate":"بغداد","region":"المنصور شارع 14 رمضان","totalPrice":25000,"notes":""}
 - الإدخال: "حيدر 07801112233 البصرة الزبير قرب الجامع 30 مع التوصيل"
   النتيجة: {"customerName":"حيدر","customerPhone":"07801112233","customerPhone2":"","governorate":"البصرة","region":"الزبير قرب الجامع","totalPrice":30000,"notes":"مع التوصيل"}
+- الإدخال: "x_ali.99iq\nبغداد الشعب قرب السوق\n07712345678\n20"
+  النتيجة: {"customerName":"x_ali.99iq","customerPhone":"07712345678","customerPhone2":"","governorate":"بغداد","region":"الشعب قرب السوق","totalPrice":20000,"notes":""}
 - الإدخال: "تمام\t964 7760241988\tالنجف حي النداء\t24الف مع توصيل"
   النتيجة: {"customerName":"","customerPhone":"07760241988","customerPhone2":"","governorate":"النجف","region":"حي النداء","totalPrice":24000,"notes":"مع توصيل"}
+- الإدخال: "علي حسن\nالمنصور قرب المول\n07712345678\n20"
+  النتيجة: {"customerName":"علي حسن","customerPhone":"07712345678","customerPhone2":"","governorate":"","region":"المنصور قرب المول","totalPrice":20000,"notes":""}
+- الإدخال: "سارة\nالبصرة\n07801234567\n15"
+  النتيجة: {"customerName":"سارة","customerPhone":"07801234567","customerPhone2":"","governorate":"البصرة","region":"","totalPrice":15000,"notes":""}
 
 يجب إرجاع النتيجة ككائن JSON صالح فقط بدون ماركداون وبأرقام إنجليزية حصراً.
 `;
@@ -41,31 +49,33 @@ export const IRAQ_GOVS_LIST = [
   "دهوك", "السليمانية", "بابل (الحلة)", "كربلاء"
 ];
 
+// Explicit governorate & official capital names ONLY (never guess from neighborhoods/districts)
 const GOV_KEYWORDS: { gov: string; kws: string[] }[] = [
-  { gov: 'بغداد', kws: ['بغداد', 'الرصافة', 'الكرخ', 'المنصور', 'الكرادة', 'الاعظمية', 'الأعظمية', 'الدورة', 'الشعب', 'مدينة الصدر', 'زيونة', 'الغزالية', 'السيدية', 'البياع', 'الشعلة', 'الحارثية', 'اليرموك', 'حي الجامعة', 'العامرية', 'الزعفرانية', 'بغداد الجديدة'] },
-  { gov: 'البصرة', kws: ['البصرة', 'البصره', 'بصرة', 'بصره', 'الزبير', 'القرنة', 'شط العرب', 'ابو الخصيب', 'العشار', 'الجبيلة', 'المعقل', 'حي الحسين', 'التنومة', 'ام قصر', 'هارثة'] },
-  { gov: 'نينوى (الموصل)', kws: ['نينوى', 'الموصل', 'موصل', 'تلعفر', 'الحمدانية', 'سنجار', 'برطلة', 'القيارة'] },
-  { gov: 'أربيل', kws: ['اربيل', 'أربيل', 'عنكاوا', 'شقلاوة', 'سوران', 'راوندوز', 'كويسنجق'] },
-  { gov: 'النجف', kws: ['النجف', 'نجف', 'الكوفة', 'كوفة', 'المشخاب', 'الحيدرية', 'المناذرة', 'العباسية', 'الحنانة'] },
-  { gov: 'ذي قار (الناصرية)', kws: ['ذي قار', 'الناصرية', 'ناصرية', 'الناصريه', 'ناصريه', 'الشطرة', 'الرفاعي', 'سوق الشيوخ', 'الغراف', 'الجبايش'] },
-  { gov: 'كركوك', kws: ['كركوك', 'الحويجة', 'دبس', 'داقوق', 'تازة'] },
-  { gov: 'الأنبار (الرمادي)', kws: ['الانبار', 'الأنبار', 'انبار', 'أنبار', 'الرمادي', 'رمادي', 'الفلوجة', 'فلوجة', 'فلوجه', 'هيت', 'حديثة', 'القائم', 'عنة', 'راوة', 'الكرمة'] },
-  { gov: 'ديالى (بعقوبة)', kws: ['ديالى', 'ديالي', 'بعقوبة', 'بعقوبه', 'الخالص', 'المقدادية', 'مقدادية', 'خانقين', 'بلدروز', 'مندلي', 'جلولاء', 'الحويش', 'بهرز'] },
-  { gov: 'المثنى (السماوة)', kws: ['المثنى', 'مثنى', 'السماوة', 'سماوة', 'السماوه', 'سماوه', 'الرميثة', 'رميثة', 'الخضر', 'الوركاء'] },
-  { gov: 'القادسية (الديوانية)', kws: ['القادسية', 'قادسية', 'الديوانية', 'ديوانية', 'الديوانيه', 'ديوانيه', 'الشامية', 'عفك', 'حمزة', 'المهناوية'] },
-  { gov: 'ميسان (العمارة)', kws: ['ميسان', 'العمارة', 'عمارة', 'العماره', 'عماره', 'علي الغربي', 'الميمونة', 'الكحلاء', 'قلعة صالح'] },
-  { gov: 'واسط (الكوت)', kws: ['واسط', 'الكوت', 'كوت', 'الحي', 'الصويرة', 'النعمانية', 'الزبيدية', 'زبيدية', 'زبيديه', 'بدرة', 'العزيزية'] },
-  { gov: 'صلاح الدين (تكريت)', kws: ['صلاح الدين', 'تكريت', 'سامراء', 'بلد', 'الدجيل', 'طوزخورماتو', 'بيجي', 'الشرقاط', 'الضلوعية'] },
-  { gov: 'دهوك', kws: ['دهوك', 'زاخو', 'سميل', 'العمادية', 'عقرة'] },
-  { gov: 'السليمانية', kws: ['السليمانية', 'سليمانية', 'السليمانيه', 'سليمانيه', 'حلبجة', 'رانية', 'كلار', 'دوكان'] },
-  { gov: 'بابل (الحلة)', kws: ['بابل', 'الحلة', 'حلة', 'الحله', 'حله', 'المسيب', 'المحاويل', 'الهاشمية', 'القاسم', 'الكفل', 'الإسكندرية'] },
-  { gov: 'كربلاء', kws: ['كربلاء', 'كربلا', 'طويريج', 'الهندية', 'عين التمر', 'الحر'] }
+  { gov: 'بغداد', kws: ['بغداد'] },
+  { gov: 'البصرة', kws: ['البصرة', 'البصره', 'بصرة', 'بصره'] },
+  { gov: 'نينوى (الموصل)', kws: ['نينوى', 'الموصل', 'موصل'] },
+  { gov: 'أربيل', kws: ['أربيل', 'اربيل'] },
+  { gov: 'النجف', kws: ['النجف', 'نجف'] },
+  { gov: 'ذي قار (الناصرية)', kws: ['ذي قار', 'الناصرية', 'ناصرية', 'الناصريه', 'ناصريه'] },
+  { gov: 'كركوك', kws: ['كركوك'] },
+  { gov: 'الأنبار (الرمادي)', kws: ['الأنبار', 'الانبار', 'أنبار', 'انبار', 'الرمادي', 'رمادي'] },
+  { gov: 'ديالى (بعقوبة)', kws: ['ديالى', 'ديالي', 'بعقوبة', 'بعقوبه'] },
+  { gov: 'المثنى (السماوة)', kws: ['المثنى', 'مثنى', 'السماوة', 'سماوة', 'السماوه', 'سماوه'] },
+  { gov: 'القادسية (الديوانية)', kws: ['القادسية', 'قادسية', 'القادسيه', 'قادسيه', 'الديوانية', 'ديوانية', 'الديوانيه', 'ديوانيه'] },
+  { gov: 'ميسان (العمارة)', kws: ['ميسان', 'العمارة', 'العماره'] },
+  { gov: 'واسط (الكوت)', kws: ['واسط', 'الكوت', 'كوت'] },
+  { gov: 'صلاح الدين (تكريت)', kws: ['صلاح الدين', 'تكريت'] },
+  { gov: 'دهوك', kws: ['دهوك'] },
+  { gov: 'السليمانية', kws: ['السليمانية', 'سليمانية', 'السليمانيه', 'سليمانيه'] },
+  { gov: 'بابل (الحلة)', kws: ['بابل', 'الحلة', 'الحله'] },
+  { gov: 'كربلاء', kws: ['كربلاء', 'كربلا'] }
 ];
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0'
 };
 
 export async function OPTIONS() {
@@ -157,14 +167,33 @@ export async function POST(req: NextRequest) {
       .trim();
     parsedData.customerName = rawCustName;
 
-    // 1. Normalize Phone Numbers (+964, Eastern numerals, length)
-    const phoneObj = normalizeIraqiPhone(parsedData.customerPhone || '');
+    // 1. Normalize Phone Numbers (+964, Eastern numerals, deduplication, and 1-digit-diff detection)
+    const distinctTextPhones = extractDistinctIraqiPhones(text);
+
+    const phoneObj = normalizeIraqiPhone(parsedData.customerPhone || distinctTextPhones[0] || '');
     parsedData.customerPhone = phoneObj.phone;
     parsedData.isPhoneValid = phoneObj.isValid;
     parsedData.phoneWarning = phoneObj.warning;
 
-    if (parsedData.customerPhone2) {
-      const phone2Obj = normalizeIraqiPhone(parsedData.customerPhone2);
+    let candidatePhone2 = parsedData.customerPhone2
+      ? normalizeIraqiPhone(parsedData.customerPhone2).phone
+      : '';
+
+    // If AI returned the exact same phone (e.g., repeated in Arabic/English/+964), drop duplicate
+    if (candidatePhone2 && candidatePhone2 === parsedData.customerPhone) {
+      candidatePhone2 = '';
+    }
+
+    // If a distinct second Iraqi phone exists in the raw text (even differing by 1 digit), ensure it's captured
+    if (!candidatePhone2 && distinctTextPhones.length > 1) {
+      const otherPhone = distinctTextPhones.find(p => p !== parsedData.customerPhone);
+      if (otherPhone) {
+        candidatePhone2 = otherPhone;
+      }
+    }
+
+    if (candidatePhone2) {
+      const phone2Obj = normalizeIraqiPhone(candidatePhone2);
       parsedData.customerPhone2 = phone2Obj.phone;
       parsedData.isPhone2Valid = phone2Obj.isValid;
       parsedData.phone2Warning = phone2Obj.warning;
@@ -179,8 +208,14 @@ export async function POST(req: NextRequest) {
       parsedData.totalPrice = parseIraqiPrice(parsedData.totalPrice, text);
     }
 
-    // 3. Normalize governorate to exact system list
-    parsedData.governorate = matchGov(parsedData.governorate || text);
+    // 3. Strictly verify governorate was EXPLICITLY written in the text (never let AI guess بغداد or infer from districts)
+    const explicitGovInText = matchGov(text);
+    const rawGov = String(parsedData.governorate || '').trim();
+    const matchedFromAi = rawGov ? matchGov(rawGov) : '';
+    parsedData.governorate = explicitGovInText ? (matchedFromAi || explicitGovInText) : '';
+    parsedData.region = String(parsedData.region || '').trim();
+    parsedData.isGovMissing = !parsedData.governorate;
+    parsedData.isRegionMissing = !parsedData.region;
 
     let aiWarning = '';
     if (!rawReply) {
@@ -219,39 +254,26 @@ export function toEnglishDigits(str: string | number): string {
     .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString());
 }
 
+export function extractDistinctIraqiPhones(rawText: string): string[] {
+  if (!rawText) return [];
+  const eng = toEnglishDigits(rawText);
+  // Matches complete OR slightly incomplete Iraqi mobile numbers (e.g. 0770360517, 9640770360517, +964 770 360 5178)
+  const regex = /(?:(?:\+|00)?964[\s\-]*0?|0)(7[3-9](?:[\s\-]*\d){6,10})(?!\d)|(?:(?:\+|00)?964[\s\-]*)(7[3-9](?:[\s\-]*\d){6,10})(?!\d)|\b(7[3-9]\d{8})\b/g;
+  const unique: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(eng)) !== null) {
+    const rawMatched = match[0];
+    const norm = normalizeAndValidateIraqiPhone(rawMatched);
+    if (norm.phone && norm.length >= 8 && !unique.includes(norm.phone)) {
+      unique.push(norm.phone);
+    }
+  }
+  return unique;
+}
+
 export function normalizeIraqiPhone(raw: any): { phone: string; isValid: boolean; warning: string } {
-  if (!raw) return { phone: '', isValid: false, warning: 'رقم الهاتف فارغ' };
-  
-  // 1. Convert any Arabic/Persian digits and strip non-digits except +
-  let str = toEnglishDigits(raw).trim();
-  let digits = str.replace(/\D/g, '');
-
-  // 2. Remove international prefix: 00964 or 964
-  if (digits.startsWith('00964')) {
-    digits = digits.slice(5);
-  } else if (digits.startsWith('964')) {
-    digits = digits.slice(3);
-  }
-
-  // 3. Ensure leading 0 if 10 digits starting with 7
-  if (digits.startsWith('7') && digits.length === 10) {
-    digits = '0' + digits;
-  }
-
-  // 4. Validation
-  const isValid = digits.length === 11 && digits.startsWith('07');
-  let warning = '';
-  if (digits.length === 0) {
-    warning = '⚠️ يرجى إدخال رقم الهاتف';
-  } else if (digits.length < 11) {
-    warning = `⚠️ رقم الهاتف ناقص (${digits.length} أرقام بدلاً من 11)`;
-  } else if (digits.length > 11) {
-    warning = `⚠️ رقم الهاتف به زيادة (${digits.length} رقماً بدلاً من 11)`;
-  } else if (!digits.startsWith('07')) {
-    warning = '⚠️ يجب أن يبدأ رقم الهاتف العراقي بـ 07';
-  }
-
-  return { phone: digits, isValid, warning };
+  const res = normalizeAndValidateIraqiPhone(raw);
+  return { phone: res.phone, isValid: res.isValid, warning: res.error };
 }
 
 export function parseIraqiPrice(raw: any, fullText: string = ''): number {
@@ -283,7 +305,7 @@ export function parseIraqiPrice(raw: any, fullText: string = ''): number {
 }
 
 export function matchGov(input: string): string {
-  if (!input) return 'بغداد';
+  if (!input || !input.trim()) return '';
   const clean = input.trim().toLowerCase();
 
   const direct = IRAQ_GOVS_LIST.find(g => g.toLowerCase() === clean);
@@ -291,13 +313,16 @@ export function matchGov(input: string): string {
 
   for (const item of GOV_KEYWORDS) {
     for (const kw of item.kws) {
-      if (clean.includes(kw.toLowerCase())) {
+      // Match whole word/token boundaries for Arabic so substrings inside other words don't false-match
+      const escaped = kw.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|[\\s،,.\\-:/()\\[\\]٠-٩0-9])${escaped}(?=$|[\\s،,.\\-:/()\\[\\]٠-٩0-9])`, 'i');
+      if (re.test(clean)) {
         return item.gov;
       }
     }
   }
 
-  return IRAQ_GOVS_LIST.find(g => g.includes(clean) || clean.includes(g)) || 'بغداد';
+  return '';
 }
 
 export function parseIraqiOrderLocally(text: string, existingPartial: any = {}) {
@@ -479,7 +504,7 @@ export function parseIraqiOrderLocally(text: string, existingPartial: any = {}) 
     customerName: customerName || '',
     customerPhone: customerPhone,
     customerPhone2: customerPhone2,
-    governorate: detectedGov || 'بغداد',
+    governorate: detectedGov || '',
     region: region || '',
     notes: notes || '',
     totalPrice: totalPrice || 0
