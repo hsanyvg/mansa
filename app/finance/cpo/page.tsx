@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import styles from './page.module.css';
 import { db, auth } from "../../../lib/firebase";
-import { collection, getDocs, query, where, doc, getDoc, setDoc, addDoc, onSnapshot, orderBy, deleteDoc } from 'firebase/firestore';
+import { collection, getDocs, query, where, doc, getDoc, setDoc, addDoc, onSnapshot, orderBy, deleteDoc, writeBatch } from 'firebase/firestore';
 
 // Types
 interface ProductData {
@@ -41,11 +41,60 @@ interface HourSnap {
   timestamp: any;
 }
 
+const toLocalDateStr = (d: Date) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const parseLocalDayStart = (dateStr: string) => {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d, 0, 0, 0, 0);
+};
+
+const parseLocalDayEnd = (dateStr: string) => {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d, 23, 59, 59, 999);
+};
+
+const parseOrderDateValue = (order: any): Date | null => {
+  const candidates = [order.date, order.createdAt, order.addDate, order.rawCreatedAt];
+  for (const val of candidates) {
+    if (!val) continue;
+    if (typeof val?.toDate === 'function') {
+      const d = val.toDate();
+      if (!isNaN(d.getTime())) return d;
+    }
+    if (typeof val === 'object' && typeof val.seconds === 'number') {
+      const d = new Date(val.seconds * 1000);
+      if (!isNaN(d.getTime())) return d;
+    }
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      return val;
+    }
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        const [y, m, d] = trimmed.split('-').map(Number);
+        return new Date(y, m - 1, d, 12, 0, 0, 0);
+      }
+      const parsed = new Date(trimmed);
+      if (!isNaN(parsed.getTime())) return parsed;
+    }
+    if (typeof val === 'number') {
+      const d = new Date(val);
+      if (!isNaN(d.getTime())) return d;
+    }
+  }
+  return null;
+};
+
 export default function UnifiedCPOControlCenter() {
   const [activeTab, setActiveTab] = useState<'live' | 'flashback' | 'archive'>('live');
 
   // ==========================================
-  // ⚙️ General Settings Modal State
+  // ⚙️ General Settings Modal & Auto-Archive Countdown State
   // ==========================================
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSettingsLoading, setIsSettingsLoading] = useState(true);
@@ -53,41 +102,123 @@ export default function UnifiedCPOControlCenter() {
   const [alertActive, setAlertActive] = useState(false);
   const [alertInterval, setAlertInterval] = useState(60);
 
-  // Load alert settings when modal opens or on mount
+  // Active saved auto-archive schedule state (drives the live countdown)
+  const [savedAlertActive, setSavedAlertActive] = useState(false);
+  const [savedAlertInterval, setSavedAlertInterval] = useState(60);
+  const [nextArchiveAt, setNextArchiveAt] = useState<number | null>(null);
+  const [lastAutoArchiveAt, setLastAutoArchiveAt] = useState<number | null>(null);
+  const [remainingMs, setRemainingMs] = useState<number | null>(null);
+  const [isAutoArchiving, setIsAutoArchiving] = useState(false);
+  const autoArchiveInFlightRef = useRef(false);
+
+  const formatCountdown = (ms: number) => {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+  };
+
+  // Subscribe to alert settings in real-time so countdown stays synced across refreshes
   useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const docRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'alerts_settings', 'cpo_alerts');
-        const docSnap = await getDoc(docRef);
+    const uid = auth.currentUser?.uid || 'anonymous';
+    const docRef = doc(db, 'users', uid, 'alerts_settings', 'cpo_alerts');
+    const unsubscribe = onSnapshot(
+      docRef,
+      (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data();
-          setAlertActive(data.isActive || false);
-          setAlertInterval(Math.max(60, data.intervalMinutes || 60));
+          const active = Boolean(data.isActive);
+          const interval = Math.max(1, Number(data.intervalMinutes) || 60);
+          const intervalMs = interval * 60 * 1000;
+
+          setSavedAlertActive(active);
+          setSavedAlertInterval(interval);
+          setAlertActive(active);
+          setAlertInterval(interval);
+
+          let lastMs: number | null = null;
+          if (data.lastAutoArchiveAt) {
+            const parsedLast = typeof data.lastAutoArchiveAt?.toDate === 'function'
+              ? data.lastAutoArchiveAt.toDate().getTime()
+              : new Date(data.lastAutoArchiveAt).getTime();
+            lastMs = isNaN(parsedLast) ? null : parsedLast;
+          }
+          setLastAutoArchiveAt(lastMs);
+
+          if (active) {
+            let nextMs: number | null = null;
+            if (typeof data.nextArchiveAt === 'number' && !isNaN(data.nextArchiveAt)) {
+              nextMs = data.nextArchiveAt;
+            } else if (typeof data.nextArchiveAt?.toDate === 'function') {
+              nextMs = data.nextArchiveAt.toDate().getTime();
+            } else if (data.updatedAt) {
+              const updatedMs = typeof data.updatedAt?.toDate === 'function'
+                ? data.updatedAt.toDate().getTime()
+                : new Date(data.updatedAt).getTime();
+              if (!isNaN(updatedMs)) {
+                nextMs = updatedMs + intervalMs;
+              }
+            }
+
+            // If no stored nextArchiveAt exists yet, initialize from now + interval and persist
+            if (!nextMs || isNaN(nextMs)) {
+              nextMs = Date.now() + intervalMs;
+              setDoc(docRef, { nextArchiveAt: nextMs }, { merge: true }).catch(() => {});
+            } else if (nextMs <= Date.now() - intervalMs) {
+              // Stale schedule from long ago — align to next cycle from now
+              nextMs = Date.now() + intervalMs;
+              setDoc(docRef, { nextArchiveAt: nextMs }, { merge: true }).catch(() => {});
+            }
+
+            setNextArchiveAt(nextMs);
+            setRemainingMs(Math.max(0, nextMs - Date.now()));
+          } else {
+            setNextArchiveAt(null);
+            setRemainingMs(null);
+          }
+        } else {
+          setSavedAlertActive(false);
+          setNextArchiveAt(null);
+          setRemainingMs(null);
         }
-      } catch (err) {
-        console.error("Error fetching alert settings:", err);
-      } finally {
+        setIsSettingsLoading(false);
+      },
+      (err) => {
+        console.error("Error listening to alert settings:", err);
         setIsSettingsLoading(false);
       }
-    };
-    fetchSettings();
-  }, [isSettingsOpen]);
+    );
+    return () => unsubscribe();
+  }, []);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (alertInterval < 60) {
-      alert('الحد الأدنى المسموح به هو 60 دقيقة لحماية حساباتك الإعلانية من الحظر.');
+    if (!alertInterval || alertInterval < 1) {
+      alert('يرجى إدخال مدة صحيحة (دقيقة واحدة على الأقل).');
       return;
     }
     setIsSettingsSaving(true);
     try {
-      const docRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'alerts_settings', 'cpo_alerts');
+      const uid = auth.currentUser?.uid || 'anonymous';
+      const docRef = doc(db, 'users', uid, 'alerts_settings', 'cpo_alerts');
+      const intervalNum = Number(alertInterval);
+      const nextTarget = alertActive ? Date.now() + intervalNum * 60 * 1000 : null;
+
       await setDoc(docRef, {
         isActive: alertActive,
-        intervalMinutes: Number(alertInterval),
+        intervalMinutes: intervalNum,
+        nextArchiveAt: nextTarget,
         updatedAt: new Date()
-      });
-      alert('تم حفظ إعدادات الأرشفة بنجاح!');
+      }, { merge: true });
+
+      setSavedAlertActive(alertActive);
+      setSavedAlertInterval(intervalNum);
+      setNextArchiveAt(nextTarget);
+      setRemainingMs(nextTarget ? Math.max(0, nextTarget - Date.now()) : null);
+
+      alert(alertActive ? '✅ تم تفعيل الأرشفة التلقائية وبدأ العد التنازلي الآن!' : 'تم إيقاف الأرشفة التلقائية بنجاح.');
       setIsSettingsOpen(false);
     } catch (err) {
       console.error("Error saving alert settings:", err);
@@ -106,15 +237,72 @@ export default function UnifiedCPOControlCenter() {
   const [hasLiveAccounts, setHasLiveAccounts] = useState<boolean>(false);
   const [liveReportData, setLiveReportData] = useState<ReportRow[]>([]);
   const [liveFetchErrors, setLiveFetchErrors] = useState<string[]>([]);
+  const REALTIME_INTERVAL_SEC = 60;
+  const [isRealtimeActive, setIsRealtimeActive] = useState(false);
+  const [isRealtimeSyncing, setIsRealtimeSyncing] = useState(false);
+  const [realtimeCountdownSec, setRealtimeCountdownSec] = useState(REALTIME_INTERVAL_SEC);
+  const [lastLiveSyncTime, setLastLiveSyncTime] = useState<string | null>(null);
+  const realtimeInFlightRef = useRef(false);
   
   const [liveSinceDate, setLiveSinceDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 30);
-    return d.toISOString().split('T')[0];
+    return toLocalDateStr(d);
   });
   const [liveUntilDate, setLiveUntilDate] = useState(() => {
-    return new Date().toISOString().split('T')[0];
+    return toLocalDateStr(new Date());
   });
+  const hasHydratedLiveStateRef = useRef(false);
+
+  // Restore saved live report, dates, and realtime toggle on mount (survives page navigation & refresh)
+  useEffect(() => {
+    try {
+      const uid = auth.currentUser?.uid || 'anonymous';
+      const raw = localStorage.getItem(`mansa_cpo_live_state_${uid}`);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (typeof saved.liveSinceDate === 'string' && saved.liveSinceDate) {
+          setLiveSinceDate(saved.liveSinceDate);
+        }
+        if (typeof saved.liveUntilDate === 'string' && saved.liveUntilDate) {
+          setLiveUntilDate(saved.liveUntilDate);
+        }
+        if (Array.isArray(saved.liveReportData) && saved.liveReportData.length > 0) {
+          setLiveReportData(saved.liveReportData);
+        }
+        if (typeof saved.lastLiveSyncTime === 'string') {
+          setLastLiveSyncTime(saved.lastLiveSyncTime);
+        }
+        if (typeof saved.isRealtimeActive === 'boolean') {
+          setIsRealtimeActive(saved.isRealtimeActive);
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to restore saved CPO live report:', e);
+    } finally {
+      hasHydratedLiveStateRef.current = true;
+    }
+  }, []);
+
+  // Persist live report, dates, and realtime toggle whenever they change
+  useEffect(() => {
+    if (!hasHydratedLiveStateRef.current) return;
+    try {
+      const uid = auth.currentUser?.uid || 'anonymous';
+      localStorage.setItem(
+        `mansa_cpo_live_state_${uid}`,
+        JSON.stringify({
+          liveSinceDate,
+          liveUntilDate,
+          liveReportData,
+          lastLiveSyncTime,
+          isRealtimeActive
+        })
+      );
+    } catch (e) {
+      console.warn('Failed to persist CPO live report:', e);
+    }
+  }, [liveSinceDate, liveUntilDate, liveReportData, lastLiveSyncTime, isRealtimeActive]);
 
   // Fetch Meta accounts on load
   useEffect(() => {
@@ -137,239 +325,217 @@ export default function UnifiedCPOControlCenter() {
     fetchAccounts();
   }, []);
 
-  const generateLiveReport = async () => {
+  const computeLiveReportRows = useCallback(async (sinceDateStr: string, untilDateStr: string, silent = false) => {
+    const uid = auth.currentUser?.uid || 'anonymous';
+    const querySnap = await getDocs(collection(db, 'users', uid, 'meta_api_accounts'));
+    const allAccs = querySnap.docs.map(d => ({ id: d.id, ...d.data() })) as any[];
+    const active = allAccs.filter(a => a.isActive !== false);
+
+    if (allAccs.length === 0) {
+      if (!silent) alert("⚠️ الرجاء إعداد وتفعيل بوابة الربط (Meta Ads API) أولاً وإضافة حساب إعلاني واحد على الأقل.");
+      return null;
+    }
+
+    if (active.length === 0) {
+      if (!silent) alert("⚠️ جميع حسابات الربط معطلة حالياً. يرجى تفعيل حساب واحد على الأقل من بوابة الربط.");
+      return null;
+    }
+
+    setHasLiveAccounts(true);
+    setLiveAccounts(active);
+
+    const categoriesSnap = await getDocs(collection(db, 'users', uid, 'categories'));
+    const categoriesDb = categoriesSnap.docs.map(d => ({ id: d.id, ...d.data() as any }));
+
+    const pagesSnap = await getDocs(collection(db, 'users', uid, 'pages_stores'));
+    const pagesDb = pagesSnap.docs.map(d => ({ id: d.id, ...d.data() as any }));
+
+    const productsSnap = await getDocs(collection(db, 'users', uid, 'products'));
+    const groupedTrackedMap = new Map<string, { trackingCode: string, productIds: string[], productNames: string[] }>();
+
+    productsSnap.forEach(d => {
+      const data = d.data();
+      const pNameClean = data.name?.trim().toLowerCase();
+      if (pNameClean) {
+        const isPageName = pagesDb.some(page => page.name?.trim().toLowerCase() === pNameClean);
+        const isMainCatName = categoriesDb.some(cat => cat.name?.trim().toLowerCase() === pNameClean);
+        const isSubCatName = categoriesDb.some(cat =>
+          cat.subcategories?.some((sub: any) => sub.name?.trim().toLowerCase() === pNameClean)
+        );
+        if (isPageName || isMainCatName || isSubCatName) return;
+      }
+
+      const tCode = data.trackingCode?.trim();
+      if (tCode && tCode !== '') {
+        const key = tCode.toLowerCase();
+        if (!groupedTrackedMap.has(key)) {
+          groupedTrackedMap.set(key, { trackingCode: tCode, productIds: [], productNames: [] });
+        }
+        const group = groupedTrackedMap.get(key)!;
+        group.productIds.push(d.id);
+        group.productNames.push(data.name);
+      }
+    });
+
+    const compProductsSnap = await getDocs(collection(db, 'users', uid, 'composite_products'));
+    compProductsSnap.forEach(d => {
+      const data = d.data();
+      const tCode = data.trackingCode?.trim();
+      if (tCode && tCode !== '') {
+        const key = tCode.toLowerCase();
+        if (!groupedTrackedMap.has(key)) {
+          groupedTrackedMap.set(key, { trackingCode: tCode, productIds: [], productNames: [] });
+        }
+        const group = groupedTrackedMap.get(key)!;
+        group.productIds.push(d.id);
+        group.productNames.push(data.name);
+      }
+    });
+
+    const trackedProducts = Array.from(groupedTrackedMap.values()).sort(
+      (a: any, b: any) => b.trackingCode.length - a.trackingCode.length
+    ) as any[];
+
+    if (trackedProducts.length === 0) {
+      if (!silent) alert("لم يتم العثور على أي منتجات تحتوي على كود تتبع (CPO). الرجاء إضافتها من صفحة المنتجات.");
+      return null;
+    }
+
+    const ordersSnap = await getDocs(collection(db, 'users', uid, 'orders'));
+    const validOrdersCountByProduct = new Map<string, Set<string>>();
+    const deliveredOrdersCountByProduct = new Map<string, Set<string>>();
+
+    const sDateObj = parseLocalDayStart(sinceDateStr);
+    const uDateObj = parseLocalDayEnd(untilDateStr);
+
+    ordersSnap.forEach(d => {
+      const order = { id: d.id, ...d.data() } as any;
+      const orderDate = parseOrderDateValue(order);
+      if (!orderDate) return;
+
+      if (orderDate >= sDateObj && orderDate <= uDateObj) {
+        const status = order.status || 'pending';
+        const isCancelledOrReturned = ['cancelled', 'returned'].includes(status);
+        const isDelivered = status === 'delivered' || status === 'partial';
+        const isValid = !isCancelledOrReturned;
+
+        if (order.items && Array.isArray(order.items)) {
+          order.items.forEach((item: any) => {
+            const prodId = item.productId || item.id;
+            if (!prodId) return;
+
+            if (isValid) {
+              if (!validOrdersCountByProduct.has(prodId)) validOrdersCountByProduct.set(prodId, new Set());
+              validOrdersCountByProduct.get(prodId)!.add(order.id);
+            }
+
+            if (isDelivered) {
+              if (!deliveredOrdersCountByProduct.has(prodId)) deliveredOrdersCountByProduct.set(prodId, new Set());
+              deliveredOrdersCountByProduct.get(prodId)!.add(order.id);
+            }
+          });
+        }
+      }
+    });
+
+    const allCampaignsByAccount = await Promise.all(active.map(async (account: any) => {
+      try {
+        const res = await fetch('/api/meta-campaigns', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            accessToken: account.accessToken,
+            adAccountId: account.adAccountId,
+            since: sinceDateStr,
+            until: untilDateStr
+          })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          return { accountName: account.name, campaigns: data.campaigns || [], error: null };
+        } else {
+          return { accountName: account.name, campaigns: [], error: data.error || 'استجابة غير صحيحة من السيرفر' };
+        }
+      } catch (e: any) {
+        return { accountName: account.name, campaigns: [], error: e.message || 'خطأ في شبكة الاتصال' };
+      }
+    }));
+
+    const errorsList: string[] = [];
+    allCampaignsByAccount.forEach(acc => {
+      if (acc.error) errorsList.push(`${acc.accountName}: ${acc.error}`);
+    });
+    if (!silent) setLiveFetchErrors(errorsList);
+
+    const finalReport: ReportRow[] = [];
+    const matchedCampaignsByAccount = new Map<string, Set<string>>();
+    allCampaignsByAccount.forEach(acc => {
+      matchedCampaignsByAccount.set(acc.accountName, new Set<string>());
+    });
+
+    trackedProducts.forEach(product => {
+      const tCode = product.trackingCode.toLowerCase();
+      const matchedOrderIds = new Set<string>();
+      const matchedDeliveredOrderIds = new Set<string>();
+
+      product.productIds.forEach((prodId: string) => {
+        const vOrders = validOrdersCountByProduct.get(prodId);
+        if (vOrders) vOrders.forEach(id => matchedOrderIds.add(id));
+        const dOrders = deliveredOrdersCountByProduct.get(prodId);
+        if (dOrders) dOrders.forEach(id => matchedDeliveredOrderIds.add(id));
+      });
+
+      const validOrders = matchedOrderIds.size;
+      const deliveredOrders = matchedDeliveredOrderIds.size;
+
+      allCampaignsByAccount.forEach(accData => {
+        const matchedSet = matchedCampaignsByAccount.get(accData.accountName)!;
+        const matched = accData.campaigns.filter((c: any) => {
+          const campaignKey = c.campaign_id || c.id;
+          if (matchedSet.has(campaignKey)) return false;
+          const cName = c.campaign_name.toLowerCase();
+          const isMatch = cName.includes(tCode) || cName.includes(`[${tCode}]`);
+          if (isMatch) matchedSet.add(campaignKey);
+          return isMatch;
+        });
+
+        const totalSpend = matched.reduce((sum: number, c: any) => sum + c.spend, 0);
+
+        if (matched.length > 0 || totalSpend > 0) {
+          const cpa = validOrders > 0 ? (totalSpend / validOrders) : (totalSpend > 0 ? -1 : 0);
+          const netCpo = deliveredOrders > 0 ? (totalSpend / deliveredOrders) : (totalSpend > 0 ? -1 : 0);
+
+          finalReport.push({
+            productId: product.trackingCode,
+            productName: product.productNames.join(" + "),
+            accountName: accData.accountName,
+            trackingCode: product.trackingCode,
+            matchedCampaigns: matched.length,
+            totalSpend,
+            validOrdersCount: validOrders,
+            deliveredOrdersCount: deliveredOrders,
+            cpa,
+            netCpo
+          });
+        }
+      });
+    });
+
+    finalReport.sort((a, b) => b.totalSpend - a.totalSpend);
+    return finalReport;
+  }, []);
+
+  const generateLiveReport = async (overrideSince?: string, overrideUntil?: string) => {
+    const sinceDateStr = typeof overrideSince === 'string' ? overrideSince : liveSinceDate;
+    const untilDateStr = typeof overrideUntil === 'string' ? overrideUntil : liveUntilDate;
     setIsLiveLoading(true);
     setLiveFetchErrors([]);
     try {
-      const querySnap = await getDocs(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'meta_api_accounts'));
-      const allAccs = querySnap.docs.map(d => ({ id: d.id, ...d.data() })) as any[];
-      const active = allAccs.filter(a => a.isActive !== false);
-
-      if (allAccs.length === 0) {
-        alert("⚠️ الرجاء إعداد وتفعيل بوابة الربط (Meta Ads API) أولاً وإضافة حساب إعلاني واحد على الأقل.");
-        setIsLiveLoading(false);
-        return;
+      const finalReport = await computeLiveReportRows(sinceDateStr, untilDateStr, false);
+      if (finalReport) {
+        setLiveReportData(finalReport);
+        setLastLiveSyncTime(new Date().toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       }
-
-      if (active.length === 0) {
-        alert("⚠️ جميع حسابات الربط معطلة حالياً. يرجى تفعيل حساب واحد على الأقل من بوابة الربط.");
-        setIsLiveLoading(false);
-        return;
-      }
-
-      setHasLiveAccounts(true);
-      setLiveAccounts(active);
-
-      const categoriesSnap = await getDocs(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'categories'));
-      const categoriesDb = categoriesSnap.docs.map(doc => ({ id: doc.id, ...doc.data() as any }));
-
-      const pagesSnap = await getDocs(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'pages_stores'));
-      const pagesDb = pagesSnap.docs.map(doc => ({ id: doc.id, ...doc.data() as any }));
-
-      const productsSnap = await getDocs(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'products'));
-      const groupedTrackedMap = new Map<string, { trackingCode: string, productIds: string[], productNames: string[] }>();
-      const allProductsMap = new Map<string, any>();
-      
-      productsSnap.forEach(doc => {
-        const data = doc.data();
-        const pNameClean = data.name?.trim().toLowerCase();
-        if (pNameClean) {
-          const isPageName = pagesDb.some(page => page.name?.trim().toLowerCase() === pNameClean);
-          const isMainCatName = categoriesDb.some(cat => cat.name?.trim().toLowerCase() === pNameClean);
-          const isSubCatName = categoriesDb.some(cat => 
-            cat.subcategories?.some((sub: any) => sub.name?.trim().toLowerCase() === pNameClean)
-          );
-          if (isPageName || isMainCatName || isSubCatName) return; 
-        }
-
-        allProductsMap.set(doc.id, { id: doc.id, ...data });
-        const tCode = data.trackingCode?.trim();
-        if (tCode && tCode !== '') {
-          const key = tCode.toLowerCase();
-          if (!groupedTrackedMap.has(key)) {
-            groupedTrackedMap.set(key, { trackingCode: tCode, productIds: [], productNames: [] });
-          }
-          const group = groupedTrackedMap.get(key)!;
-          group.productIds.push(doc.id);
-          group.productNames.push(data.name);
-        }
-      });
-
-      const compProductsSnap = await getDocs(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'composite_products'));
-      compProductsSnap.forEach(doc => {
-        const data = doc.data();
-        allProductsMap.set(doc.id, { id: doc.id, isComposite: true, ...data });
-        const tCode = data.trackingCode?.trim();
-        if (tCode && tCode !== '') {
-          const key = tCode.toLowerCase();
-          if (!groupedTrackedMap.has(key)) {
-            groupedTrackedMap.set(key, { trackingCode: tCode, productIds: [], productNames: [] });
-          }
-          const group = groupedTrackedMap.get(key)!;
-          group.productIds.push(doc.id);
-          group.productNames.push(data.name);
-        }
-      });
-
-      const trackedProducts = Array.from(groupedTrackedMap.values()).sort(
-        (a: any, b: any) => b.trackingCode.length - a.trackingCode.length
-      ) as any[];
-
-      if (trackedProducts.length === 0) {
-        alert("لم يتم العثور على أي منتجات تحتوي على كود تتبع (CPO). الرجاء إضافتها من صفحة المنتجات.");
-        setIsLiveLoading(false);
-        return;
-      }
-
-      const ordersSnap = await getDocs(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'orders'));
-      const validOrdersCountByProduct = new Map<string, Set<string>>();
-      const deliveredOrdersCountByProduct = new Map<string, Set<string>>();
-      
-      const sDateObj = new Date(liveSinceDate);
-      const uDateObj = new Date(liveUntilDate);
-      uDateObj.setHours(23, 59, 59, 999);
-
-      ordersSnap.forEach(doc => {
-        const order = { id: doc.id, ...doc.data() } as any;
-        let orderDate = new Date();
-        if (order.createdAt?.toDate) {
-          orderDate = order.createdAt.toDate();
-        } else if (order.addDate) {
-          orderDate = new Date(order.addDate);
-        }
-
-        if (orderDate >= sDateObj && orderDate <= uDateObj) {
-           const status = order.status || 'pending';
-           const isCancelledOrReturned = ['cancelled', 'returned'].includes(status);
-           const isDelivered = status === 'delivered' || status === 'partial';
-           const isValid = !isCancelledOrReturned;
-
-           if (order.items && Array.isArray(order.items)) {
-             order.items.forEach((item: any) => {
-                const prodId = item.productId || item.id;
-                if (!prodId) return;
-
-                if (isValid) {
-                   if (!validOrdersCountByProduct.has(prodId)) validOrdersCountByProduct.set(prodId, new Set());
-                   validOrdersCountByProduct.get(prodId)!.add(order.id);
-                }
-
-                if (isDelivered) {
-                   if (!deliveredOrdersCountByProduct.has(prodId)) deliveredOrdersCountByProduct.set(prodId, new Set());
-                   deliveredOrdersCountByProduct.get(prodId)!.add(order.id);
-                }
-             });
-           }
-        }
-      });
-
-      const allCampaignsByAccount = await Promise.all(active.map(async (account: any) => {
-        try {
-          const res = await fetch('/api/meta-campaigns', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              accessToken: account.accessToken,
-              adAccountId: account.adAccountId,
-              since: liveSinceDate,
-              until: liveUntilDate
-            })
-          });
-          const data = await res.json();
-          if (res.ok) {
-            return {
-              accountName: account.name,
-              campaigns: data.campaigns || [],
-              error: null
-            };
-          } else {
-            return {
-              accountName: account.name,
-              campaigns: [],
-              error: data.error || 'استجابة غير صحيحة من السيرفر'
-            };
-          }
-        } catch (e: any) {
-          return {
-            accountName: account.name,
-            campaigns: [],
-            error: e.message || 'خطأ في شبكة الاتصال'
-          };
-        }
-      }));
-
-      const errorsList: string[] = [];
-      allCampaignsByAccount.forEach(acc => {
-        if (acc.error) {
-          errorsList.push(`${acc.accountName}: ${acc.error}`);
-        }
-      });
-      setLiveFetchErrors(errorsList);
-
-      const finalReport: ReportRow[] = [];
-      
-      // Track already matched campaigns per account to prevent double counting spend
-      const matchedCampaignsByAccount = new Map<string, Set<string>>();
-      allCampaignsByAccount.forEach(acc => {
-        matchedCampaignsByAccount.set(acc.accountName, new Set<string>());
-      });
-
-      trackedProducts.forEach(product => {
-        const tCode = product.trackingCode.toLowerCase();
-
-        const matchedOrderIds = new Set<string>();
-        const matchedDeliveredOrderIds = new Set<string>();
-        
-        product.productIds.forEach((prodId: string) => {
-          const vOrders = validOrdersCountByProduct.get(prodId);
-          if (vOrders) vOrders.forEach(id => matchedOrderIds.add(id));
-          
-          const dOrders = deliveredOrdersCountByProduct.get(prodId);
-          if (dOrders) dOrders.forEach(id => matchedDeliveredOrderIds.add(id));
-        });
-
-        const validOrders = matchedOrderIds.size;
-        const deliveredOrders = matchedDeliveredOrderIds.size;
-
-        allCampaignsByAccount.forEach(accData => {
-          const matchedSet = matchedCampaignsByAccount.get(accData.accountName)!;
-          const matched = accData.campaigns.filter((c: any) => {
-            const campaignKey = c.campaign_id || c.id;
-            if (matchedSet.has(campaignKey)) return false; // Already matched for this account
-            
-            const cName = c.campaign_name.toLowerCase();
-            const isMatch = cName.includes(tCode) || cName.includes(`[${tCode}]`);
-            if (isMatch) {
-              matchedSet.add(campaignKey);
-            }
-            return isMatch;
-          });
-
-          const totalSpend = matched.reduce((sum: number, c: any) => sum + c.spend, 0);
-          
-          if (matched.length > 0 || totalSpend > 0) {
-            const cpa = validOrders > 0 ? (totalSpend / validOrders) : (totalSpend > 0 ? -1 : 0);
-            const netCpo = deliveredOrders > 0 ? (totalSpend / deliveredOrders) : (totalSpend > 0 ? -1 : 0);
-
-            finalReport.push({
-              productId: product.trackingCode,
-              productName: product.productNames.join(" + "),
-              accountName: accData.accountName,
-              trackingCode: product.trackingCode,
-              matchedCampaigns: matched.length,
-              totalSpend,
-              validOrdersCount: validOrders,
-              deliveredOrdersCount: deliveredOrders,
-              cpa,
-              netCpo
-            });
-          }
-        });
-      });
-
-      finalReport.sort((a, b) => b.totalSpend - a.totalSpend);
-      setLiveReportData(finalReport);
-
     } catch (err: any) {
       console.error("Error generating report:", err);
       alert("حدث خطأ أثناء جلب البيانات: " + err.message);
@@ -377,6 +543,135 @@ export default function UnifiedCPOControlCenter() {
       setIsLiveLoading(false);
     }
   };
+
+  const syncLiveReportSilent = useCallback(async () => {
+    if (realtimeInFlightRef.current) return;
+    realtimeInFlightRef.current = true;
+    setIsRealtimeSyncing(true);
+    try {
+      const rows = await computeLiveReportRows(liveSinceDate, liveUntilDate, true);
+      if (rows) {
+        setLiveReportData(rows);
+        setLastLiveSyncTime(new Date().toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      }
+    } catch (err) {
+      console.error("Realtime live CPO sync error:", err);
+    } finally {
+      setIsRealtimeSyncing(false);
+      realtimeInFlightRef.current = false;
+    }
+  }, [computeLiveReportRows, liveSinceDate, liveUntilDate]);
+
+  // Real-time live refresh loop (silent in-place updates every 60s when toggled ON)
+  useEffect(() => {
+    if (!isRealtimeActive) {
+      setRealtimeCountdownSec(REALTIME_INTERVAL_SEC);
+      return;
+    }
+
+    // Trigger an immediate silent sync when activated
+    syncLiveReportSilent();
+    setRealtimeCountdownSec(REALTIME_INTERVAL_SEC);
+
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setRealtimeCountdownSec((prev) => {
+        if (prev <= 1) {
+          syncLiveReportSilent();
+          return REALTIME_INTERVAL_SEC;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [isRealtimeActive, syncLiveReportSilent]);
+
+  const runAutoArchiveToday = useCallback(async () => {
+    if (autoArchiveInFlightRef.current) return;
+    autoArchiveInFlightRef.current = true;
+    setIsAutoArchiving(true);
+
+    const uid = auth.currentUser?.uid || 'anonymous';
+    const settingsDocRef = doc(db, 'users', uid, 'alerts_settings', 'cpo_alerts');
+    const intervalMs = Math.max(1, savedAlertInterval) * 60 * 1000;
+
+    try {
+      const today = new Date();
+      const todayStr = toLocalDateStr(today);
+      const rows = await computeLiveReportRows(todayStr, todayStr, true);
+
+      if (rows && rows.length > 0) {
+        const yearMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+        const dayKey = todayStr;
+
+        let reportText = `📊 *تحديث تقارير التكلفة (CPO) اليومية (أرشفة تلقائية)*\n📅 التاريخ: ${today.toLocaleDateString('ar-IQ')}\n⏰ الوقت: ${today.toLocaleTimeString('ar-IQ')}\n\n`;
+        rows.forEach(row => {
+          const formattedSpend = row.totalSpend.toFixed(2) + '$';
+          const formattedCpa = row.cpa === -1 ? '∞' : row.cpa.toFixed(2) + '$';
+          reportText += `📦 الصنف: *${row.productName}*\n`;
+          reportText += `🔗 الحساب: ${row.accountName}\n`;
+          reportText += `💸 الإنفاق: ${formattedSpend}\n`;
+          reportText += `📝 الطلبات الصالحة: ${row.validOrdersCount}\n`;
+          reportText += `🎯 تكلفة الطلب (CPA): *${formattedCpa}*\n`;
+          reportText += `--------------------------\n`;
+        });
+
+        await addDoc(collection(db, 'users', uid, 'reports_archive'), {
+          month: yearMonth,
+          day: dayKey,
+          timestamp: new Date(),
+          data: rows,
+          summaryText: reportText,
+          isAuto: true
+        });
+      }
+
+      const nextTarget = Date.now() + intervalMs;
+      await setDoc(settingsDocRef, {
+        nextArchiveAt: nextTarget,
+        lastAutoArchiveAt: new Date()
+      }, { merge: true });
+
+      setNextArchiveAt(nextTarget);
+      setLastAutoArchiveAt(Date.now());
+      setRemainingMs(Math.max(0, nextTarget - Date.now()));
+    } catch (err) {
+      console.error("Auto-archive error:", err);
+      // Reschedule cleanly so it doesn't loop rapidly on network failure
+      const retryTarget = Date.now() + intervalMs;
+      setNextArchiveAt(retryTarget);
+      setRemainingMs(Math.max(0, retryTarget - Date.now()));
+      setDoc(settingsDocRef, { nextArchiveAt: retryTarget }, { merge: true }).catch(() => {});
+    } finally {
+      setIsAutoArchiving(false);
+      autoArchiveInFlightRef.current = false;
+    }
+  }, [computeLiveReportRows, savedAlertInterval]);
+
+  // Live 1-second countdown tick while auto-archive is enabled
+  useEffect(() => {
+    if (!savedAlertActive || !nextArchiveAt) {
+      setRemainingMs(null);
+      return;
+    }
+
+    const tick = () => {
+      const diff = nextArchiveAt - Date.now();
+      if (diff <= 0) {
+        setRemainingMs(0);
+        if (!autoArchiveInFlightRef.current) {
+          runAutoArchiveToday();
+        }
+      } else {
+        setRemainingMs(diff);
+      }
+    };
+
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [savedAlertActive, nextArchiveAt, runAutoArchiveToday]);
 
   const handleManualArchive = async () => {
     if (liveReportData.length === 0) {
@@ -458,6 +753,7 @@ export default function UnifiedCPOControlCenter() {
   });
   const [fbIsLoading, setFbIsLoading] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
+  const [isClearingDemo, setIsClearingDemo] = useState(false);
   const [hoveredHour, setHoveredHour] = useState<number | null>(null);
   const [fbReports, setFbReports] = useState<any[]>([]);
   const [fbTargetCpas, setFbTargetCpas] = useState<Record<string, number>>({});
@@ -539,6 +835,9 @@ export default function UnifiedCPOControlCenter() {
         const yearMonth = `${year}-${monthStr}`;
         const dayKey = `${yearMonth}-${dayStr}`;
         
+        let cumSpendBase = 0;
+        let cumOrdersBase = 0;
+
         for (let h = 0; h < 24; h++) {
           const snapshotTime = new Date(currentDayDate);
           snapshotTime.setHours(h, 0, 0, 0);
@@ -555,12 +854,13 @@ export default function UnifiedCPOControlCenter() {
             dayFactor = 0.95 + (Math.sin(dayOffset) * 0.05);
           }
           
-          const hourlySpendBase = 15 * activeMultiplier * dayFactor;
-          const hourlyOrdersBase = Math.round(12 * activeMultiplier * dayFactor);
+          // Accumulate hour-by-hour so every snapshot represents true cumulative day performance (00:00 -> h:00)
+          cumSpendBase += 2.5 * activeMultiplier * dayFactor;
+          cumOrdersBase += Math.max(0, Math.round(2 * activeMultiplier * dayFactor));
           
           const reportData = activeTrackingCodes.map((p, idx) => {
-            const prodSpend = hourlySpendBase * (1 + (idx * 0.2));
-            const prodOrders = Math.round(hourlyOrdersBase * (1 - (idx * 0.1)));
+            const prodSpend = Number((cumSpendBase * (1 + (idx * 0.2))).toFixed(2));
+            const prodOrders = Math.round(cumOrdersBase * (1 - (idx * 0.1)));
             const validOrders = prodOrders > 0 ? prodOrders : 0;
             const deliveredOrders = Math.round(validOrders * 0.85);
             
@@ -595,7 +895,8 @@ export default function UnifiedCPOControlCenter() {
             day: dayKey,
             timestamp: snapshotTime,
             data: reportData,
-            summaryText: reportText
+            summaryText: reportText,
+            isDemo: true
           });
         }
       }
@@ -610,6 +911,43 @@ export default function UnifiedCPOControlCenter() {
       alert("⚠️ فشل توليد البيانات: " + err.message);
     } finally {
       setIsSeeding(false);
+    }
+  };
+
+  const clearDemoData = async () => {
+    setIsClearingDemo(true);
+    try {
+      const archiveRef = collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'reports_archive');
+      const snap = await getDocs(archiveRef);
+      const demoDocs = snap.docs.filter(d => {
+        const data = d.data();
+        return data.isDemo === true || String(data.summaryText || '').includes('بيانات تجريبية');
+      });
+
+      if (demoDocs.length === 0) {
+        alert('✅ لا توجد أي بيانات تجريبية في الأرشيف — جميع التقارير الحالية حقيقية.');
+        return;
+      }
+
+      const confirmed = window.confirm(
+        `تم العثور على ${demoDocs.length} لقطة تجريبية في الأرشيف.\nهل تريد حذف البيانات التجريبية فقط؟ (تقاريرك الحقيقية لن تتأثر أبداً)`
+      );
+      if (!confirmed) return;
+
+      const chunkSize = 400;
+      for (let i = 0; i < demoDocs.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        demoDocs.slice(i, i + chunkSize).forEach(d => batch.delete(d.ref));
+        await batch.commit();
+      }
+
+      alert(`✅ تم مسح ${demoDocs.length} لقطة تجريبية بنجاح! الآن الفلاش باك والأرشيف يعرضان بياناتك الحقيقية فقط.`);
+      fetchFlashbackData();
+    } catch (err: any) {
+      console.error('Error clearing demo CPO data:', err);
+      alert('⚠️ فشل مسح البيانات التجريبية: ' + (err?.message || 'حدث خطأ'));
+    } finally {
+      setIsClearingDemo(false);
     }
   };
 
@@ -801,9 +1139,31 @@ export default function UnifiedCPOControlCenter() {
           <div className={styles.title}>
             <span>📊 مركز إدارة وتقارير تكلفة الطلب (CPO Control Center)</span>
           </div>
-          <button className={styles.settingsBtn} onClick={() => setIsSettingsOpen(true)} title="إعدادات الأرشفة والجدولة">
-            ⚙️
-          </button>
+          <div className={styles.headerControlsRight}>
+            {savedAlertActive && (
+              <button
+                type="button"
+                className={styles.countdownBadge}
+                onClick={() => setIsSettingsOpen(true)}
+                title="عداد الأرشفة التلقائية — اضغط للتعديل"
+              >
+                <span className={styles.countdownDot} />
+                {isAutoArchiving ? (
+                  <span className={styles.countdownLabel}>⏳ جاري الأرشفة التلقائية الآن...</span>
+                ) : (
+                  <>
+                    <span className={styles.countdownLabel}>الأرشفة التلقائية بعد:</span>
+                    <span className={styles.countdownTime} dir="ltr">
+                      {remainingMs !== null ? formatCountdown(remainingMs) : '--:--:--'}
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
+            <button className={styles.settingsBtn} onClick={() => setIsSettingsOpen(true)} title="إعدادات الأرشفة والجدولة">
+              ⚙️
+            </button>
+          </div>
         </div>
         <p className={styles.subtitle}>شاشة موحدة لمراجعة تكاليف الإعلانات ومطابقتها مع الطلبات، وتصفح الأرشيف والمقارنات التاريخية.</p>
         
@@ -854,13 +1214,53 @@ export default function UnifiedCPOControlCenter() {
                 onChange={(e) => setLiveUntilDate(e.target.value)}
               />
             </div>
+            <button
+              type="button"
+              className={styles.fetchButton}
+              style={{ background: 'rgba(139, 92, 246, 0.16)', border: '1px solid rgba(139, 92, 246, 0.45)', color: '#c4b5fd', boxShadow: 'none' }}
+              onClick={() => {
+                const today = toLocalDateStr(new Date());
+                setLiveSinceDate(today);
+                setLiveUntilDate(today);
+                generateLiveReport(today, today);
+              }}
+              disabled={isLiveLoading || isArchiving}
+            >
+              📅 اليوم فقط
+            </button>
             <button 
               className={styles.fetchButton} 
-              onClick={generateLiveReport}
+              onClick={() => generateLiveReport()}
               disabled={isLiveLoading || isArchiving}
             >
               {isLiveLoading ? 'جاري التحليل والمطابقة...' : '🔄 استخراج التقرير المباشر'}
             </button>
+            <button
+              type="button"
+              className={`${styles.realtimeBtn} ${isRealtimeActive ? styles.realtimeBtnActive : ''}`}
+              onClick={() => setIsRealtimeActive((prev) => !prev)}
+              disabled={isLiveLoading || isArchiving}
+              title={isRealtimeActive ? 'اضغط لإيقاف التحديث المباشر' : 'تشغيل التحديث التلقائي المباشر كل دقيقة بدون إعادة تحميل الصفحة'}
+            >
+              <span className={`${styles.realtimeDot} ${isRealtimeActive ? styles.realtimeDotActive : ''}`} />
+              {isRealtimeActive ? (
+                isRealtimeSyncing ? (
+                  <span>جاري التحديث المباشر...</span>
+                ) : (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <span>مباشر الآن</span>
+                    <span className={styles.realtimeTimer} dir="ltr">{realtimeCountdownSec}s</span>
+                  </span>
+                )
+              ) : (
+                <span>تحديث لحظة بلحظة</span>
+              )}
+            </button>
+            {lastLiveSyncTime && (
+              <span className={styles.lastSyncBadge}>
+                🕒 آخر تحديث: {lastLiveSyncTime}
+              </span>
+            )}
             <button 
               className={styles.fetchButton} 
               style={{ background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)', marginRight: 'auto' }}
@@ -991,6 +1391,21 @@ export default function UnifiedCPOControlCenter() {
               <button className={styles.fetchButton} onClick={fetchFlashbackData} disabled={fbIsLoading}>
                 🔄 تحديث البيانات
               </button>
+              <button
+                type="button"
+                className={styles.fetchButton}
+                style={{
+                  background: 'rgba(239, 68, 68, 0.14)',
+                  border: '1px solid rgba(239, 68, 68, 0.4)',
+                  color: '#f87171',
+                  boxShadow: 'none',
+                  marginRight: 'auto'
+                }}
+                onClick={clearDemoData}
+                disabled={isClearingDemo || fbIsLoading}
+              >
+                {isClearingDemo ? '⏳ جاري المسح...' : '🗑️ مسح البيانات التجريبية فقط'}
+              </button>
             </div>
 
             <div className={styles.timelineHeader}>
@@ -1040,32 +1455,51 @@ export default function UnifiedCPOControlCenter() {
           ) : (
             <>
               {/* 🎯 Summary Card for the Entire Day */}
-              <div className={styles.daySummaryCard}>
-                <div className={styles.daySummaryHeader}>
-                  <span className={styles.daySummaryTitle}>📊 ملخص أداء اليوم بالكامل (24 ساعة)</span>
-                  <span className={styles.daySummaryBadge}>اليوم المختار: {fbDate}</span>
-                </div>
-                <div className={styles.daySummaryGrid}>
-                  <div className={styles.daySummaryItem}>
-                    <span className={styles.daySummaryLabel}>إجمالي الطلبات (Total Orders)</span>
-                    <strong className={styles.daySummaryValue} style={{ color: '#3b82f6' }}>
-                      {profile[23].totalOrders} طلب
-                    </strong>
+              {(() => {
+                // Real snapshots are cumulative (00:00 -> latest hour), so latest snapshot = full day total.
+                // Guard for legacy non-cumulative demo snapshots where peak hour > hour 23.
+                const peakOrders = Math.max(...profile.map(p => p.totalOrders), 0);
+                const isLegacyNonCumulativeDemo =
+                  fbReports.some(r => r.isDemo === true || String(r.summaryText || '').includes('بيانات تجريبية')) &&
+                  profile[23].totalOrders < peakOrders;
+
+                const dayTotalOrders = isLegacyNonCumulativeDemo
+                  ? profile.reduce((s, p) => s + (p.hasData ? p.totalOrders : 0), 0)
+                  : profile[23].totalOrders;
+                const dayTotalSpend = isLegacyNonCumulativeDemo
+                  ? profile.reduce((s, p) => s + (p.hasData ? p.totalSpend : 0), 0)
+                  : profile[23].totalSpend;
+                const dayCpa = dayTotalOrders > 0 ? dayTotalSpend / dayTotalOrders : (dayTotalSpend > 0 ? -1 : 0);
+
+                return (
+                  <div className={styles.daySummaryCard}>
+                    <div className={styles.daySummaryHeader}>
+                      <span className={styles.daySummaryTitle}>📊 ملخص أداء اليوم بالكامل (24 ساعة)</span>
+                      <span className={styles.daySummaryBadge}>اليوم المختار: {fbDate}</span>
+                    </div>
+                    <div className={styles.daySummaryGrid}>
+                      <div className={styles.daySummaryItem}>
+                        <span className={styles.daySummaryLabel}>إجمالي الطلبات (Total Orders)</span>
+                        <strong className={styles.daySummaryValue} style={{ color: '#3b82f6' }}>
+                          {dayTotalOrders} طلب
+                        </strong>
+                      </div>
+                      <div className={styles.daySummaryItem}>
+                        <span className={styles.daySummaryLabel}>متوسط تكلفة الاستحواذ (Average CPA)</span>
+                        <strong className={styles.daySummaryValue} style={{ color: '#10b981' }}>
+                          {dayCpa === -1 ? '∞' : formatCurrency(dayCpa)}
+                        </strong>
+                      </div>
+                      <div className={styles.daySummaryItem}>
+                        <span className={styles.daySummaryLabel}>إجمالي الميزانية المصروفة (Total Spend)</span>
+                        <strong className={styles.daySummaryValue} style={{ color: '#c084fc' }}>
+                          {formatCurrency(dayTotalSpend)}
+                        </strong>
+                      </div>
+                    </div>
                   </div>
-                  <div className={styles.daySummaryItem}>
-                    <span className={styles.daySummaryLabel}>متوسط تكلفة الاستحواذ (Average CPA)</span>
-                    <strong className={styles.daySummaryValue} style={{ color: '#10b981' }}>
-                      {profile[23].cpa === -1 ? '∞' : formatCurrency(profile[23].cpa)}
-                    </strong>
-                  </div>
-                  <div className={styles.daySummaryItem}>
-                    <span className={styles.daySummaryLabel}>إجمالي الميزانية المصروفة (Total Spend)</span>
-                    <strong className={styles.daySummaryValue} style={{ color: '#c084fc' }}>
-                      {formatCurrency(profile[23].totalSpend)}
-                    </strong>
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* 📊 Premium KPI Cards Row */}
               <div className={styles.kpiCardsRow}>
@@ -1535,8 +1969,12 @@ export default function UnifiedCPOControlCenter() {
               {/* Product Breakdown Table */}
               <div className={styles.tableCard}>
                 <div className={styles.tableHeader}>
-                  <span className={styles.tableTitle}>📦 أداء الأصناف التاريخي ساعة بساعة</span>
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>* يعرض البيانات التراكمية لليوم حتى الساعة المحددة</span>
+                  <span className={styles.tableTitle}>
+                    📦 أداء الأصناف التاريخي — الساعة {String(fbSelectedHour).padStart(2, '0')}:00
+                  </span>
+                  <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    * مطابق لبطاقات الساعة المحددة ({activeSnap.totalOrders} طلب | {formatCurrency(activeSnap.totalSpend)})
+                  </span>
                 </div>
                 <div className={styles.tableContainer}>
                   <table className={styles.table}>
@@ -1552,12 +1990,12 @@ export default function UnifiedCPOControlCenter() {
                     </thead>
                     <tbody>
                       {flashbackProductIds.map(prodId => {
-                        const row = activeSnap.products.find(p => p.productId === prodId);
-                        
-                        const pName = row?.productName || 'صنف غير معروف';
-                        const spend = row?.totalSpend || 0;
-                        const orders = row?.validOrdersCount || 0;
-                        const cpa = row?.cpa || 0;
+                        const matchingRows = activeSnap.products.filter(p => p.productId === prodId);
+                        const pName = matchingRows[0]?.productName || 'صنف غير معروف';
+                        const spend = matchingRows.reduce((s, r) => s + (r.totalSpend || 0), 0);
+                        // Orders for the same product across multiple ad accounts represent the same product's valid orders (avoid double counting)
+                        const orders = matchingRows.reduce((max, r) => Math.max(max, r.validOrdersCount || 0), 0);
+                        const cpa = orders > 0 ? spend / orders : (spend > 0 ? -1 : 0);
                         const target = fbTargetCpas[prodId] || 0;
 
                         let decision = { text: 'لا يوجد صرف أو طلبات', status: 'normal' };
@@ -1635,6 +2073,21 @@ export default function UnifiedCPOControlCenter() {
                         );
                       })}
                     </tbody>
+                    <tfoot>
+                      <tr style={{ background: 'rgba(139, 92, 246, 0.08)', fontWeight: 'bold', borderTop: '2px solid var(--border)' }}>
+                        <td style={{ color: '#c4b5fd' }}>الإجمالي (الساعة {String(fbSelectedHour).padStart(2, '0')}:00)</td>
+                        <td style={{ color: '#f87171' }}>{formatCurrency(activeSnap.totalSpend)}</td>
+                        <td style={{ color: '#3b82f6' }}>{activeSnap.totalOrders} طلب</td>
+                        <td>
+                          <span className={`${styles.cpaBadge} ${styles.cpaGood}`}>
+                            {activeSnap.cpa === -1 ? '∞' : formatCurrency(activeSnap.cpa)}
+                          </span>
+                        </td>
+                        <td colSpan={2} style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                          مطابق 100% لبطاقات ومخطط الساعة المحددة
+                        </td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
               </div>
@@ -1790,6 +2243,27 @@ export default function UnifiedCPOControlCenter() {
                   </label>
                 </div>
 
+                {savedAlertActive && (
+                  <div className={styles.modalCountdownBox}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <span className={styles.countdownDot} />
+                      <span style={{ fontSize: '0.88rem', color: '#a7f3d0', fontWeight: 600 }}>
+                        {isAutoArchiving ? '⏳ جاري الأرشفة التلقائية...' : 'الوقت المتبقي للأرشفة القادمة:'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                      <span className={styles.countdownTime} dir="ltr" style={{ fontSize: '1.05rem' }}>
+                        {remainingMs !== null ? formatCountdown(remainingMs) : '--:--:--'}
+                      </span>
+                      {lastAutoArchiveAt && (
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                          آخر أرشفة: {new Date(lastAutoArchiveAt).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className={styles.formGroup}>
                   <label className={styles.label}>معدل التحديث والجدولة (بالدقائق):</label>
                   <input 
@@ -1797,12 +2271,12 @@ export default function UnifiedCPOControlCenter() {
                     className={styles.input} 
                     value={alertInterval} 
                     onChange={(e) => setAlertInterval(Number(e.target.value))}
-                    min="60"
+                    min="1"
                     max="1440"
                     required
                   />
-                  <span style={{ fontSize: '0.8rem', color: '#ef4444', fontWeight: 'bold', marginTop: '0.25rem' }}>
-                    * الحد الأدنى المسموح به هو 60 دقيقة لتفادي حظر حسابك الإعلاني من ميتا.
+                  <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                    يمكنك اختيار أي مدة بحرية بدءاً من دقيقة واحدة (مثلاً: 5، 15، 30، أو 60 دقيقة).
                   </span>
                 </div>
 
@@ -1891,8 +2365,15 @@ function buildProfile(dayReports: any[]): HourSnap[] {
       });
 
       const totalSpend = products.reduce((sum: number, r: any) => sum + (r.totalSpend || 0), 0);
-      const totalOrders = products.reduce((sum: number, r: any) => sum + (r.validOrdersCount || 0), 0);
-      const cpa = totalOrders > 0 ? totalSpend / totalOrders : 0;
+      // Deduplicate valid orders per trackingCode across multiple ad accounts so totals match product breakdown exactly
+      const ordersByCode = new Map<string, number>();
+      products.forEach((r: any) => {
+        const codeKey = (r.trackingCode || r.productId || '').trim().toLowerCase();
+        const prev = ordersByCode.get(codeKey) || 0;
+        ordersByCode.set(codeKey, Math.max(prev, r.validOrdersCount || 0));
+      });
+      const totalOrders = Array.from(ordersByCode.values()).reduce((sum, n) => sum + n, 0);
+      const cpa = totalOrders > 0 ? totalSpend / totalOrders : (totalSpend > 0 ? -1 : 0);
       return {
         hour,
         hasData: true,

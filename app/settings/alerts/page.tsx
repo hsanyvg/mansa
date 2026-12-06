@@ -22,8 +22,7 @@ export default function AlertsSettingsPage() {
         if (docSnap.exists()) {
           const data = docSnap.data();
           setIsActive(data.isActive || false);
-          // Enforce 60 min minimum even if old data had less
-          setIntervalMinutes(Math.max(60, data.intervalMinutes || 60));
+          setIntervalMinutes(Math.max(1, Number(data.intervalMinutes) || 60));
         }
       } catch (err) {
         console.error("Error fetching alert settings:", err);
@@ -37,19 +36,21 @@ export default function AlertsSettingsPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (intervalMinutes < 60) {
-      alert('الحد الأدنى المسموح به هو 60 دقيقة لتجنب حظر حساباتك الإعلانية من شركة ميتا.');
+    if (!intervalMinutes || intervalMinutes < 1) {
+      alert('يرجى إدخال مدة صحيحة (دقيقة واحدة على الأقل).');
       return;
     }
 
     setIsSaving(true);
     try {
       const docRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'alerts_settings', 'cpo_alerts');
+      const intervalNum = Number(intervalMinutes);
       await setDoc(docRef, {
         isActive,
-        intervalMinutes: Number(intervalMinutes),
+        intervalMinutes: intervalNum,
+        nextArchiveAt: isActive ? Date.now() + intervalNum * 60 * 1000 : null,
         updatedAt: new Date()
-      });
+      }, { merge: true });
       alert('تم حفظ إعدادات الأرشفة بنجاح!');
     } catch (err) {
       console.error("Error saving alert settings:", err);
@@ -95,16 +96,13 @@ export default function AlertsSettingsPage() {
               className={styles.input}
               value={intervalMinutes}
               onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-              min="60"
+              min="1"
               max="1440"
               required
             />
           </div>
-          <p style={{ color: '#ef4444', fontSize: '0.85rem', marginTop: '0.5rem', fontWeight: 'bold' }}>
-            ⚠️ لحماية حساباتك الإعلانية من الحظر من قبل خوارزميات ميتا (Meta Rate Limits)، الحد الأدنى المسموح به هو 60 دقيقة.
-          </p>
           <p style={{ color: '#94a3b8', fontSize: '0.85rem', marginTop: '0.5rem' }}>
-            مثال: 60 دقيقة، سيتم سحب البيانات وإنشاء تقرير التكلفة وحفظه في الأرشيف كل ساعة.
+            يمكنك اختيار أي مدة بحرية بدءاً من دقيقة واحدة (مثلاً: 5، 15، 30، أو 60 دقيقة).
           </p>
         </div>
 
