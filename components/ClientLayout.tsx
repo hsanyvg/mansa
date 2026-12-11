@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import styles from './ClientLayout.module.css';
 import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User, GoogleAuthProvider, signInWithPopup, signInWithCustomToken } from "firebase/auth";
 import { auth, db } from "../lib/firebase";
-import { doc, collection, writeBatch, getDoc } from "firebase/firestore";
+import { doc, collection, writeBatch, getDoc, onSnapshot } from "firebase/firestore";
 import AiAssistantWidget from './AiAssistantWidget';
 
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
@@ -86,6 +86,63 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     
     checkRole();
   }, [pathname, user]);
+
+  // Global background CPO auto-archive watcher (runs on every page, not only /finance/cpo)
+  useEffect(() => {
+    if (!user || user.isAnonymous) return;
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let inFlight = false;
+    let activeFlag = false;
+    let nextTargetMs: number | null = null;
+
+    const triggerServerArchiveIfDue = async () => {
+      if (!activeFlag || !nextTargetMs || inFlight) return;
+      if (Date.now() < nextTargetMs) return;
+      inFlight = true;
+      try {
+        await fetch(`/api/cron/cpo-alert?uid=${encodeURIComponent(user.uid)}`);
+      } catch (err) {
+        console.error('Background CPO auto-archive ping failed:', err);
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const settingsRef = doc(db, 'users', user.uid, 'alerts_settings', 'cpo_alerts');
+    const unsub = onSnapshot(
+      settingsRef,
+      (snap) => {
+        if (!snap.exists()) {
+          activeFlag = false;
+          nextTargetMs = null;
+          return;
+        }
+        const data = snap.data();
+        activeFlag = Boolean(data.isActive);
+        if (activeFlag) {
+          if (typeof data.nextArchiveAt === 'number' && !isNaN(data.nextArchiveAt)) {
+            nextTargetMs = data.nextArchiveAt;
+          } else if (typeof data.nextArchiveAt?.toDate === 'function') {
+            nextTargetMs = data.nextArchiveAt.toDate().getTime();
+          } else {
+            nextTargetMs = Date.now();
+          }
+          triggerServerArchiveIfDue();
+        } else {
+          nextTargetMs = null;
+        }
+      },
+      () => {}
+    );
+
+    timer = setInterval(triggerServerArchiveIfDue, 15000);
+
+    return () => {
+      unsub();
+      if (timer) clearInterval(timer);
+    };
+  }, [user]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

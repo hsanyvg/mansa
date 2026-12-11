@@ -19,11 +19,10 @@ const API_URL = 'http://localhost:3000/api/cron/cpo-alert';
 // but since this is a simple HTTP caller, we will just call it every X minutes. 
 // For production, it's better to fetch the interval from the API.
 
-let intervalMinutes = 60; // Default 60 minutes
-let isRunning = false;
+const CHECK_INTERVAL_MINUTES = 1; // Poll every 1 minute; API enforces each user's dynamic intervalMinutes & isActive flag
 
 const triggerApi = () => {
-  console.log(`[${new Date().toLocaleString()}] Triggering CPO Alert API...`);
+  console.log(`[${new Date().toLocaleString()}] Checking CPO Auto-Archive API...`);
   
   http.get(API_URL, (res) => {
     let data = '';
@@ -49,10 +48,8 @@ const triggerApi = () => {
   });
 };
 
-console.log(`🚀 Starting Local Cron Worker for CPO Alerts...`);
-console.log(`⏱️  First trigger will occur in ${intervalMinutes} minutes.`);
+console.log(`🚀 Starting Local Cron Worker for CPO Auto-Archive...`);
+console.log(`⏱️  Polling every ${CHECK_INTERVAL_MINUTES} minute(s) (respects ON/OFF toggle & interval in Firestore).`);
 
-// Call immediately once (Optional)
-// triggerApi();
-
-setInterval(triggerApi, intervalMinutes * 60 * 1000);
+triggerApi();
+setInterval(triggerApi, CHECK_INTERVAL_MINUTES * 60 * 1000);

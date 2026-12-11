@@ -208,11 +208,21 @@ export async function POST(req: NextRequest) {
       parsedData.totalPrice = parseIraqiPrice(parsedData.totalPrice, text);
     }
 
-    // 3. Strictly verify governorate was EXPLICITLY written in the text (never let AI guess بغداد or infer from districts)
-    const explicitGovInText = matchGov(text);
+    // 3. Strictly verify governorate was EXPLICITLY written in the text (never let AI guess or swap to a governorate not in text)
+    const explicitGovsInText = findExplicitGovsInText(text);
     const rawGov = String(parsedData.governorate || '').trim();
     const matchedFromAi = rawGov ? matchGov(rawGov) : '';
-    parsedData.governorate = explicitGovInText ? (matchedFromAi || explicitGovInText) : '';
+    if (explicitGovsInText.length === 0) {
+      parsedData.governorate = '';
+    } else if (explicitGovsInText.length === 1) {
+      // Only one governorate is written in the text -> ALWAYS use it (prevents AI swapping e.g. النجف -> كربلاء)
+      parsedData.governorate = explicitGovsInText[0];
+    } else {
+      // Multiple governorates mentioned (e.g. "النجف طريق كربلاء") -> trust AI only if it picked one of them, else earliest in text
+      parsedData.governorate = (matchedFromAi && explicitGovsInText.includes(matchedFromAi))
+        ? matchedFromAi
+        : explicitGovsInText[0];
+    }
     parsedData.region = String(parsedData.region || '').trim();
     parsedData.isGovMissing = !parsedData.governorate;
     parsedData.isRegionMissing = !parsedData.region;
@@ -304,25 +314,37 @@ export function parseIraqiPrice(raw: any, fullText: string = ''): number {
   return num || 0;
 }
 
-export function matchGov(input: string): string {
-  if (!input || !input.trim()) return '';
-  const clean = input.trim().toLowerCase();
+export function findExplicitGovsInText(input: string): string[] {
+  if (!input || !input.trim()) return [];
+  const clean = input.replace(/\u0640/g, '').trim().toLowerCase();
 
   const direct = IRAQ_GOVS_LIST.find(g => g.toLowerCase() === clean);
-  if (direct) return direct;
+  if (direct) return [direct];
 
+  const found: { gov: string; pos: number }[] = [];
   for (const item of GOV_KEYWORDS) {
+    let earliestPos = -1;
     for (const kw of item.kws) {
       // Match whole word/token boundaries for Arabic so substrings inside other words don't false-match
       const escaped = kw.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const re = new RegExp(`(?:^|[\\s،,.\\-:/()\\[\\]٠-٩0-9])${escaped}(?=$|[\\s،,.\\-:/()\\[\\]٠-٩0-9])`, 'i');
-      if (re.test(clean)) {
-        return item.gov;
+      const m = re.exec(clean);
+      if (m && (earliestPos === -1 || m.index < earliestPos)) {
+        earliestPos = m.index;
       }
+    }
+    if (earliestPos !== -1) {
+      found.push({ gov: item.gov, pos: earliestPos });
     }
   }
 
-  return '';
+  found.sort((a, b) => a.pos - b.pos);
+  return found.map(f => f.gov);
+}
+
+export function matchGov(input: string): string {
+  const all = findExplicitGovsInText(input);
+  return all[0] || '';
 }
 
 export function parseIraqiOrderLocally(text: string, existingPartial: any = {}) {

@@ -216,6 +216,34 @@
   border-color: rgba(16, 185, 129, 0.55);
 }
 
+.countdownBadgeOff {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.42rem 0.9rem;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.32);
+  color: #fecaca;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.2s ease;
+}
+
+.countdownBadgeOff:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.countdownDotOff {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
 .countdownDot {
   width: 8px;
   height: 8px;
@@ -279,6 +307,174 @@
   background: var(--surface-hover);
   color: #fff;
   border-color: rgba(255,255,255,0.2);
+}
+
+/* Flashback Advanced Date Filter Dropdown (matches Dashboard style) */
+.fbDatePickerContainer {
+  position: relative;
+  display: inline-block;
+}
+
+.fbDateRangeBtn {
+  background-color: var(--surface-light, rgba(255, 255, 255, 0.05));
+  color: var(--text-main, #fff);
+  border: 1px solid var(--surface-light-border, var(--border));
+  padding: 0.55rem 1rem;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  outline: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fbDateRangeBtn:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--primary, #a855f7);
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.25);
+}
+
+.fbDateModal {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 1rem;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.6), 0 0 18px rgba(139, 92, 246, 0.08);
+  z-index: 120;
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.fbShortcutList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.fbShortcutBtn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  text-align: center;
+  padding: 0.5rem 0.85rem;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  width: 100%;
+}
+
+.fbShortcutBtn:hover {
+  background-color: var(--surface-hover);
+  color: #fff;
+}
+
+.fbShortcutBtn.activeShortcut {
+  background: linear-gradient(135deg, var(--primary, #a855f7), var(--secondary, #ec4899));
+  color: var(--text-inverse, #fff);
+  border-color: transparent;
+  box-shadow: 0 4px 14px rgba(168, 85, 247, 0.35);
+}
+
+.fbDateInputs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+.fbDateInputGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  text-align: right;
+}
+
+.fbDateInputGroup label {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.fbDateInput {
+  background-color: var(--surface-light, rgba(255, 255, 255, 0.04));
+  color: var(--text-main, #fff);
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 0.84rem;
+  outline: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  color-scheme: dark;
+}
+
+.fbDateInput:hover, .fbDateInput:focus {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: var(--primary, #a855f7);
+  box-shadow: 0 0 8px rgba(168, 85, 247, 0.22);
+}
+
+.fbModalActions {
+  display: flex;
+  gap: 0.55rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+  margin-top: 0.15rem;
+}
+
+.fbApplyBtn {
+  flex: 1;
+  background: linear-gradient(135deg, var(--primary, #a855f7), var(--secondary, #ec4899));
+  color: var(--text-inverse, #fff);
+  border: none;
+  padding: 0.5rem 0.85rem;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 3px 10px rgba(168, 85, 247, 0.3);
+  text-align: center;
+}
+
+.fbApplyBtn:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+}
+
+.fbCancelBtn {
+  flex: 1;
+  background: var(--surface-light, rgba(255, 255, 255, 0.05));
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.85rem;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: center;
+}
+
+.fbCancelBtn:hover {
+  background-color: var(--surface-hover);
+  color: #fff;
 }
 
 /* Modals */

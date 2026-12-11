@@ -111,6 +111,10 @@ export default function EmployeesPage() {
   // Global Payroll State
   const [globalPayrollData, setGlobalPayrollData] = useState<Record<string, any>>({});
   const [loadingPayroll, setLoadingPayroll] = useState(false);
+  const [attSearch, setAttSearch] = useState('');
+  const [attFilter, setAttFilter] = useState<'all' | 'absent' | 'exempt' | 'clean'>('all');
+  const [attSort, setAttSort] = useState<'absent_desc' | 'name_asc'>('absent_desc');
+  const [bulkUpdatingEmpId, setBulkUpdatingEmpId] = useState<string | null>(null);
   const [ordersSnapshot, setOrdersSnapshot] = useState<any[]>([]);
   const [overridesSnapshot, setOverridesSnapshot] = useState<any[]>([]);
   const [deductionsSnapshot, setDeductionsSnapshot] = useState<any[]>([]);
@@ -942,6 +946,43 @@ export default function EmployeesPage() {
     performAttendanceToggle(empId, date, isCurrentlyPresent);
   };
 
+  const handleBulkToggleAttendance = async (empId: string, dates: string[], exemptAll: boolean) => {
+    if (!dates.length) return;
+    setBulkUpdatingEmpId(empId);
+    try {
+      const batch = writeBatch(db);
+      for (const date of dates) {
+        const docId = `${empId}_${date}`;
+        const overRef = doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'attendance_overrides', docId);
+        const [year, month, day] = date.split('-');
+        batch.set(overRef, {
+          employeeId: empId,
+          month: `${year}-${month}`,
+          date,
+          day: parseInt(day, 10),
+          isPresent: exemptAll,
+          updatedAt: serverTimestamp()
+        });
+      }
+      await batch.commit();
+      showToastMsg(exemptAll ? "تم إعفاء جميع الأيام بنجاح" : "تم إلغاء إعفاء جميع الأيام", "success");
+    } catch (err) {
+      console.error(err);
+      showToastMsg("حدث خطأ أثناء التحديث الجماعي", "error");
+    } finally {
+      setBulkUpdatingEmpId(null);
+    }
+  };
+
+  const formatArabicDayLabel = (dateStr: string) => {
+    const parts = dateStr.split('-').map(Number);
+    if (parts.length !== 3) return dateStr;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    const daysAr = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    const dayName = daysAr[d.getDay()] || '';
+    return `${dayName} ${parts[2]}/${parts[1]}`;
+  };
+
   const performAttendanceToggle = async (empId: string, date: string, isCurrentlyPresent: boolean) => {
     try {
       const docId = `${empId}_${date}`;
@@ -1437,75 +1478,276 @@ export default function EmployeesPage() {
         </main>
       )}
 
-      \n\n      {activeTab === 'attendance' && (
+      {activeTab === 'attendance' && (
         <main className={styles.mainContent}>
           {loadingPayroll ? (
             <div style={{ textAlign: 'center', padding: '3rem' }}>جاري التحميل...</div>
-          ) : (
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>الموظف</th>
-                  <th>الأيام المسجلة كـ "غائب"</th>
-                  <th style={{ textAlign: 'center' }}>إجمالي الغيابات</th>
-                </tr>
-              </thead>
-              <tbody>
-                {employees.map(emp => {
-                  const pData = globalPayrollData[emp.id] || {};
-                  const absences = pData.absentDatesList || [];
-                  
-                  return (
-                    <tr key={emp.id}>
-                      <td className={styles.employeeName}>{emp.name}</td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                          {absences.length > 0 ? absences.map((abs: any) => (
-                            <div 
-                              key={abs.date} 
-                              onClick={() => handleToggleAttendanceFromTab(emp.id, abs.date, abs.isExempted)}
-                              style={{ 
-                                display: 'flex', 
-                                alignItems: 'center', 
-                                gap: '0.5rem', 
-                                background: abs.isExempted ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.1)', 
-                                border: `1px solid ${abs.isExempted ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
-                                padding: '0.3rem 0.6rem',
-                                borderRadius: '8px',
-                                fontSize: '0.85rem',
-                                cursor: 'pointer',
-                                transition: 'all 0.2s ease'
-                              }}
-                              title={abs.isExempted ? "إلغاء الإعفاء" : "إعفاء الموظف"}
-                            >
-                              <span style={{ color: abs.isExempted ? '#10b981' : '#ef4444', fontWeight: 'bold' }}>
-                                {abs.dayNum} شار ({abs.date.split('-')[1]})
-                              </span>
-                              <div style={{ 
-                                background: abs.isExempted ? '#10b981' : 'rgba(255,255,255,0.1)', 
-                                color: 'white', 
-                                borderRadius: '4px', 
-                                padding: '0.1rem 0.4rem', 
-                                fontSize: '0.7rem',
-                                fontWeight: 'bold'
-                              }}>
-                                {abs.isExempted ? '✔️ معفى' : 'إعفاء'}
+          ) : (() => {
+            const rows = employees.map(emp => {
+              const pData = globalPayrollData[emp.id] || {};
+              const absences: { date: string; dayNum: number; isExempted: boolean }[] = pData.absentDatesList || [];
+              const unexcusedCount = absences.filter(a => !a.isExempted).length;
+              const exemptedCount = absences.filter(a => a.isExempted).length;
+              return { emp, absences, unexcusedCount, exemptedCount };
+            });
+
+            const totalUnexcusedDays = rows.reduce((s, r) => s + r.unexcusedCount, 0);
+            const totalExemptedDays = rows.reduce((s, r) => s + r.exemptedCount, 0);
+            const cleanEmployeesCount = rows.filter(r => r.unexcusedCount === 0).length;
+            const absentEmpCount = rows.filter(r => r.unexcusedCount > 0).length;
+            const fullyExemptCount = rows.filter(r => r.unexcusedCount === 0 && r.exemptedCount > 0).length;
+            const zeroAbsenceCount = rows.filter(r => r.absences.length === 0).length;
+
+            const filteredRows = rows
+              .filter(r => {
+                if (attSearch.trim() && !r.emp.name.toLowerCase().includes(attSearch.trim().toLowerCase())) {
+                  return false;
+                }
+                if (attFilter === 'absent') return r.unexcusedCount > 0;
+                if (attFilter === 'exempt') return r.unexcusedCount === 0 && r.exemptedCount > 0;
+                if (attFilter === 'clean') return r.absences.length === 0;
+                return true;
+              })
+              .sort((a, b) => {
+                if (attSort === 'name_asc') return a.emp.name.localeCompare(b.emp.name, 'ar');
+                if (b.unexcusedCount !== a.unexcusedCount) return b.unexcusedCount - a.unexcusedCount;
+                if (b.exemptedCount !== a.exemptedCount) return b.exemptedCount - a.exemptedCount;
+                return a.emp.name.localeCompare(b.emp.name, 'ar');
+              });
+
+            return (
+              <>
+                {/* 4 KPI Summary Cards */}
+                <div className={styles.attStatsGrid}>
+                  <div className={styles.attStatCard}>
+                    <div className={styles.attStatIcon} style={{ background: 'rgba(139, 92, 246, 0.14)', color: '#8b5cf6' }}>👥</div>
+                    <div>
+                      <div className={styles.attStatLabel}>إجمالي الموظفين</div>
+                      <div className={styles.attStatValue}>{rows.length}</div>
+                    </div>
+                  </div>
+                  <div className={styles.attStatCard}>
+                    <div className={styles.attStatIcon} style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }}>🔴</div>
+                    <div>
+                      <div className={styles.attStatLabel}>غيابات فعلية (غير معفاة)</div>
+                      <div className={styles.attStatValue} style={{ color: totalUnexcusedDays > 0 ? '#ef4444' : '#10b981' }}>
+                        {totalUnexcusedDays} <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>يوم</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className={styles.attStatCard}>
+                    <div className={styles.attStatIcon} style={{ background: 'rgba(16, 185, 129, 0.14)', color: '#10b981' }}>🟢</div>
+                    <div>
+                      <div className={styles.attStatLabel}>أيام معفاة</div>
+                      <div className={styles.attStatValue} style={{ color: '#10b981' }}>
+                        {totalExemptedDays} <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>يوم</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className={styles.attStatCard}>
+                    <div className={styles.attStatIcon} style={{ background: 'rgba(59, 130, 246, 0.14)', color: '#3b82f6' }}>✅</div>
+                    <div>
+                      <div className={styles.attStatLabel}>ملتزمون (0 غياب فعلي)</div>
+                      <div className={styles.attStatValue} style={{ color: '#3b82f6' }}>
+                        {cleanEmployeesCount} <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>موظف</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Search + Filter + Sort Toolbar */}
+                <div className={styles.attToolbar}>
+                  <input
+                    type="text"
+                    className={styles.attSearchInput}
+                    placeholder="🔍 ابحث باسم الموظف..."
+                    value={attSearch}
+                    onChange={e => setAttSearch(e.target.value)}
+                  />
+                  <div className={styles.attFilterPills}>
+                    <button
+                      type="button"
+                      className={`${styles.attFilterPill} ${attFilter === 'all' ? styles.attFilterPillActive : ''}`}
+                      onClick={() => setAttFilter('all')}
+                    >
+                      الكل ({rows.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.attFilterPill} ${attFilter === 'absent' ? styles.attFilterPillActive : ''}`}
+                      onClick={() => setAttFilter('absent')}
+                    >
+                      🔴 عليهم غياب ({absentEmpCount})
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.attFilterPill} ${attFilter === 'exempt' ? styles.attFilterPillActive : ''}`}
+                      onClick={() => setAttFilter('exempt')}
+                    >
+                      🟢 معفيون ({fullyExemptCount})
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.attFilterPill} ${attFilter === 'clean' ? styles.attFilterPillActive : ''}`}
+                      onClick={() => setAttFilter('clean')}
+                    >
+                      ✅ بدون غياب ({zeroAbsenceCount})
+                    </button>
+                  </div>
+                  <select
+                    className={styles.attSortSelect}
+                    value={attSort}
+                    onChange={e => setAttSort(e.target.value as 'absent_desc' | 'name_asc')}
+                  >
+                    <option value="absent_desc">ترتيب: الأكثر غياباً</option>
+                    <option value="name_asc">ترتيب: حسب الاسم</option>
+                  </select>
+                </div>
+
+                {/* Clean Attendance Table */}
+                <div className={styles.attTableCard}>
+                  <table className={styles.table} style={{ margin: 0 }}>
+                    <thead>
+                      <tr>
+                        <th style={{ width: '210px' }}>الموظف</th>
+                        <th>الأيام المسجلة كـ "غائب"</th>
+                        <th style={{ width: '130px', textAlign: 'center' }}>إجراء سريع</th>
+                        <th style={{ width: '150px', textAlign: 'center' }}>ملخص الغياب</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
+                            لا توجد نتائج مطابقة للبحث أو الفلتر المحدد.
+                          </td>
+                        </tr>
+                      ) : filteredRows.map(({ emp, absences, unexcusedCount, exemptedCount }) => {
+                        const statusColor = unexcusedCount > 0 ? '#ef4444' : '#10b981';
+                        const statusText = unexcusedCount > 0
+                          ? `عليه ${unexcusedCount} غياب`
+                          : exemptedCount > 0
+                            ? 'معفى بالكامل'
+                            : 'ملتزم تماماً';
+                        const isBusy = bulkUpdatingEmpId === emp.id;
+
+                        return (
+                          <tr key={emp.id}>
+                            <td>
+                              <div className={styles.attEmpCell}>
+                                <div
+                                  className={styles.attAvatar}
+                                  style={{
+                                    background: unexcusedCount > 0 ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.14)',
+                                    color: statusColor
+                                  }}
+                                >
+                                  {emp.name?.trim()?.charAt(0) || 'م'}
+                                </div>
+                                <div>
+                                  <div className={styles.attEmpName}>{emp.name}</div>
+                                  <div className={styles.attEmpSub} style={{ color: statusColor }}>
+                                    {statusText}
+                                  </div>
+                                </div>
                               </div>
-                            </div>
-                          )) : (
-                            <span style={{ color: '#10b981', fontSize: '0.85rem' }}>✅ لا توجد غيابات</span>
-                          )}
-                        </div>
-                      </td>
-                      <td style={{ textAlign: 'center', fontWeight: 'bold', color: absences.length > 0 ? '#ef4444' : '#10b981' }}>
-                        {absences.length} يوم
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          )}
+                            </td>
+                            <td>
+                              <div className={styles.attChipsWrap}>
+                                {absences.length > 0 ? absences.map((abs) => (
+                                  <div
+                                    key={abs.date}
+                                    onClick={() => handleToggleAttendanceFromTab(emp.id, abs.date, abs.isExempted)}
+                                    className={`${styles.attDayChip} ${abs.isExempted ? styles.attDayChipExempt : styles.attDayChipAbsent}`}
+                                    title={abs.isExempted ? "اضغط لإلغاء الإعفاء" : "اضغط لإعفاء هذا اليوم"}
+                                  >
+                                    <span style={{ fontWeight: 700 }}>
+                                      {formatArabicDayLabel(abs.date)}
+                                    </span>
+                                    <span
+                                      className={styles.attDayChipBtn}
+                                      style={{
+                                        background: abs.isExempted ? '#10b981' : 'rgba(239, 68, 68, 0.18)',
+                                        color: abs.isExempted ? '#ffffff' : '#ef4444'
+                                      }}
+                                    >
+                                      {abs.isExempted ? '✓ معفى' : 'إعفاء'}
+                                    </span>
+                                  </div>
+                                )) : (
+                                  <span style={{ color: '#10b981', fontSize: '0.86rem', fontWeight: 600 }}>
+                                    ✅ لا توجد غيابات في هذه الفترة
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              {absences.length > 0 ? (
+                                unexcusedCount > 0 ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    className={`${styles.attBulkBtn} ${styles.attBulkBtnExempt}`}
+                                    onClick={() => handleBulkToggleAttendance(
+                                      emp.id,
+                                      absences.filter(a => !a.isExempted).map(a => a.date),
+                                      true
+                                    )}
+                                  >
+                                    {isBusy ? '⏳...' : '✓ إعفاء الكل'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    className={`${styles.attBulkBtn} ${styles.attBulkBtnRevoke}`}
+                                    onClick={() => handleBulkToggleAttendance(
+                                      emp.id,
+                                      absences.map(a => a.date),
+                                      false
+                                    )}
+                                  >
+                                    {isBusy ? '⏳...' : '↺ إلغاء الكل'}
+                                  </button>
+                                )
+                              ) : (
+                                <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>—</span>
+                              )}
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <div className={styles.attSummaryBadges}>
+                                <span
+                                  className={styles.attBadge}
+                                  style={{
+                                    background: unexcusedCount > 0 ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.14)',
+                                    color: unexcusedCount > 0 ? '#ef4444' : '#10b981'
+                                  }}
+                                >
+                                  {unexcusedCount} غياب
+                                </span>
+                                {exemptedCount > 0 && (
+                                  <span
+                                    className={styles.attBadge}
+                                    style={{
+                                      background: 'rgba(16, 185, 129, 0.1)',
+                                      color: '#10b981',
+                                      fontSize: '0.74rem'
+                                    }}
+                                  >
+                                    ✓ {exemptedCount} معفى
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
         </main>
       )}
 

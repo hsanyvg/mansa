@@ -69,6 +69,21 @@
   box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.1);
 }
 
+.navFieldWrapper {
+  border-radius: 10px;
+  outline: none;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.navFieldWrapper:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.38);
+}
+
+.navFieldWrapper:focus > .input {
+  border-color: var(--primary);
+}
+
 .amountWrapper {
   display: flex;
   gap: 0.5rem;

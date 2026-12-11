@@ -2,10 +2,11 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import styles from './page.module.css';
+import SearchableSelect from '../../../components/SearchableSelect';
 import { db, auth } from "../../../lib/firebase";
-import { 
-  collection, onSnapshot, addDoc, updateDoc, deleteDoc, 
-  doc, serverTimestamp, writeBatch 
+import {
+  collection, onSnapshot, addDoc, updateDoc, deleteDoc,
+  doc, serverTimestamp, writeBatch
 } from 'firebase/firestore';
 
 // Helper to compress and convert image to low-quality JPEG Base64
@@ -59,7 +60,7 @@ interface Expense {
   amount: number;
   currency: string;
   date: string;
-  time: string; 
+  time: string;
   details: string;
   pageName: string;
   branchName?: string;
@@ -89,11 +90,9 @@ export default function ExpensesPage() {
   const [allProducts, setAllProducts] = useState<any[]>([]);
   const [wallets, setWallets] = useState<any[]>([]);
   const [treasuryTransactions, setTreasuryTransactions] = useState<any[]>([]);
-  
+
   // Form State
   const [categoryId, setCategoryId] = useState('');
-  const [catSearch, setCatSearch] = useState('');
-  const [catOpen, setCatOpen] = useState(false);
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('IQD');
   const [date, setDate] = useState('');
@@ -106,7 +105,7 @@ export default function ExpensesPage() {
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [activeImagesList, setActiveImagesList] = useState<string[] | null>(null);
-  
+
   // Filtering & Search State
   const [searchQuery, setSearchQuery] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -114,6 +113,26 @@ export default function ExpensesPage() {
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const datePickerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const expenseFormRef = useRef<HTMLFormElement>(null);
+  const amountWrapperRef = useRef<HTMLDivElement>(null);
+  const amountInputRef = useRef<HTMLInputElement>(null);
+  const dateWrapperRef = useRef<HTMLDivElement>(null);
+  const dateInputRef = useRef<HTMLInputElement>(null);
+  const detailsWrapperRef = useRef<HTMLDivElement>(null);
+  const detailsInputRef = useRef<HTMLTextAreaElement>(null);
+  const lastBackspaceRef = useRef<number>(0);
+  const [editingField, setEditingField] = useState<'amount' | 'date' | 'details' | null>(null);
+
+  const isQuickDoubleBackspace = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Backspace' || e.repeat) return false;
+    const now = Date.now();
+    if (now - lastBackspaceRef.current <= 380) {
+      lastBackspaceRef.current = 0;
+      return true;
+    }
+    lastBackspaceRef.current = now;
+    return false;
+  };
 
   const [colFilters, setColFilters] = useState<{ date: string; category: string[]; tags: string[]; costCenter: string; details: string; amount: string }>({ date: '', category: [], tags: [], costCenter: '', details: '', amount: '' });
   const [isCatFilterOpen, setIsCatFilterOpen] = useState(false);
@@ -152,7 +171,7 @@ export default function ExpensesPage() {
     setIsMounted(true);
     const today = toLocalDate(new Date());
     setDate(today);
-    
+
     // Default range: This Month
     const now = new Date();
     const firstDay = toLocalDate(new Date(now.getFullYear(), now.getMonth(), 1));
@@ -169,6 +188,109 @@ export default function ExpensesPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Full-form 2D keyboard navigation (Left/Right/Up/Down between ALL fields; Enter activates/opens a field)
+  useEffect(() => {
+    if (!isMounted || activeTab !== 'current') return;
+
+    const getNavFields = (): HTMLElement[] => {
+      const formEl = expenseFormRef.current;
+      if (!formEl) return [];
+      const nodes = Array.from(
+        formEl.querySelectorAll<HTMLElement>('[data-nav-field="true"]')
+      ).filter((el) => {
+        if (el.getAttribute('aria-disabled') === 'true') return false;
+        if ((el as HTMLButtonElement).disabled) return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      // Sort visually in RTL reading order: top-to-bottom rows (within 24px), then right-to-left
+      nodes.sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        if (Math.abs(ra.top - rb.top) > 24) return ra.top - rb.top;
+        return rb.right - ra.right;
+      });
+      return nodes;
+    };
+
+    const handleGlobalArrows = (e: KeyboardEvent) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+
+      const formEl = expenseFormRef.current;
+      if (!formEl) return;
+
+      // Never intercept if any dropdown is currently open
+      if (formEl.querySelector('[data-searchable-select-trigger="true"][aria-expanded="true"]')) {
+        return;
+      }
+
+      // Never intercept if user is actively typing inside an input/textarea/search outside nav mode
+      const active = document.activeElement as HTMLElement | null;
+      if (editingField !== null) return;
+      if (active) {
+        const tag = active.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable) {
+          return;
+        }
+      }
+
+      const fields = getNavFields();
+      if (fields.length === 0) return;
+
+      e.preventDefault();
+
+      const currentIdx = active ? fields.indexOf(active) : -1;
+      if (currentIdx === -1) {
+        const first = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? fields[fields.length - 1] : fields[0];
+        first.focus();
+        first.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        return;
+      }
+
+      let nextEl: HTMLElement | null = null;
+
+      if (e.key === 'ArrowLeft') {
+        nextEl = fields[(currentIdx + 1) % fields.length];
+      } else if (e.key === 'ArrowRight') {
+        nextEl = fields[(currentIdx - 1 + fields.length) % fields.length];
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const curRect = fields[currentIdx].getBoundingClientRect();
+        const curCenterX = curRect.left + curRect.width / 2;
+        const candidates = fields.filter((el, idx) => {
+          if (idx === currentIdx) return false;
+          const r = el.getBoundingClientRect();
+          return e.key === 'ArrowDown' ? r.top > curRect.top + 20 : r.bottom < curRect.bottom - 20;
+        });
+
+        if (candidates.length > 0) {
+          // Pick closest row vertically, then closest horizontally
+          candidates.sort((a, b) => {
+            const ra = a.getBoundingClientRect();
+            const rb = b.getBoundingClientRect();
+            const dyA = e.key === 'ArrowDown' ? ra.top - curRect.top : curRect.bottom - ra.bottom;
+            const dyB = e.key === 'ArrowDown' ? rb.top - curRect.top : curRect.bottom - rb.bottom;
+            const dxA = Math.abs((ra.left + ra.width / 2) - curCenterX);
+            const dxB = Math.abs((rb.left + rb.width / 2) - curCenterX);
+            // Prioritize vertical proximity strongly, with horizontal alignment tie-breaking
+            return (dyA + dxA * 0.65) - (dyB + dxB * 0.65);
+          });
+          nextEl = candidates[0];
+        } else {
+          // Wrap vertically
+          nextEl = e.key === 'ArrowDown' ? fields[0] : fields[fields.length - 1];
+        }
+      }
+
+      if (nextEl) {
+        nextEl.focus();
+        nextEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalArrows);
+    return () => window.removeEventListener('keydown', handleGlobalArrows);
+  }, [isMounted, activeTab, editingField]);
+
   useEffect(() => {
     if (!isMounted) return;
     const unsubCats = onSnapshot(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'expense_categories'), s => setCategories(s.docs.map(d => ({ id: d.id, ...d.data() }))));
@@ -182,7 +304,7 @@ export default function ExpensesPage() {
     });
     const unsubWallets = onSnapshot(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'wallets'), s => setWallets(s.docs.map(d => ({ id: d.id, ...d.data() }))));
     const unsubTreasury = onSnapshot(collection(db, 'users', auth.currentUser?.uid || 'anonymous', 'treasury_transactions'), s => setTreasuryTransactions(s.docs.map(d => ({ id: d.id, ...d.data() }))));
-    
+
     return () => { unsubCats(); unsubTags(); unsubPages(); unsubBranches(); unsubProducts(); unsubExp(); unsubWallets(); unsubTreasury(); };
   }, [isMounted]);
 
@@ -217,7 +339,7 @@ export default function ExpensesPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!categoryId || !amount || !date || !details || !selectedWalletId) return showToastMsg("يرجى ملء الحقول الإجبارية واختيار المحفظة", "error");
-    
+
     const numAmount = Number(amount);
     const currentBalance = getWalletBalance(selectedWalletId, currency);
     if (!editingId && numAmount > currentBalance) {
@@ -234,15 +356,15 @@ export default function ExpensesPage() {
     const currentTime = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
     const data: any = {
-      categoryId, 
+      categoryId,
       categoryName: cat?.name || 'غير محدد',
-      amount: numAmount, 
-      currency, 
-      date, 
-      time: currentTime, 
+      amount: numAmount,
+      currency,
+      date,
+      time: currentTime,
       details,
-      pageName: pg?.name || '', 
-      branchName: br?.name || '', 
+      pageName: pg?.name || '',
+      branchName: br?.name || '',
       itemName: it?.name || '',
       walletId: selectedWalletId,
       walletName: selectedWallet?.name || '',
@@ -273,17 +395,17 @@ export default function ExpensesPage() {
           isAutomated: true,
           expenseId: expenseRef.id
         });
-        
+
         await batch.commit();
         showToastMsg("تم حفظ المصروف وخصمه من الخزينة بنجاح");
-        
+
         // Ensure visibility: If date is outside current range, expand range
         if (startDate && date < startDate) setStartDate(date);
         if (endDate && date > endDate) setEndDate(date);
       }
       resetForm();
-    } catch (err) { 
-      showToastMsg("حدث خطأ أثناء الحفظ", "error"); 
+    } catch (err) {
+      showToastMsg("حدث خطأ أثناء الحفظ", "error");
     }
   };
 
@@ -291,7 +413,7 @@ export default function ExpensesPage() {
     setEditingId(exp.id); setCategoryId(exp.categoryId); setAmount(exp.amount.toString());
     setCurrency(exp.currency); setDate(exp.date); setDetails(exp.details); setSelectedTags(exp.tags || []);
     if (exp.walletId) setSelectedWalletId(exp.walletId);
-    
+
     const urls = exp.imageUrls || (exp.imageUrl ? [exp.imageUrl] : []);
     setImageUrls(urls);
     setImagePreviews(urls);
@@ -333,7 +455,7 @@ export default function ExpensesPage() {
   const handleArchiveFiltered = async () => {
     const toArchive = filteredAndSearched.filter(e => !e.isArchived);
     if (toArchive.length === 0) return showToastMsg("لا توجد مصروفات نشطة للأرشفة", "error");
-    
+
     try {
       await Promise.all(toArchive.map(e => updateDoc(doc(db, 'users', auth.currentUser?.uid || 'anonymous', 'expenses', e.id), { isArchived: true })));
       showToastMsg("تمت أرشفة العمليات المحددة بنجاح");
@@ -380,7 +502,7 @@ export default function ExpensesPage() {
     if (!matchDate) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
-      const matchSearch = 
+      const matchSearch =
         (exp.details && exp.details.toLowerCase().includes(q)) ||
         (exp.categoryName && exp.categoryName.toLowerCase().includes(q)) ||
         (exp.pageName && exp.pageName.toLowerCase().includes(q)) ||
@@ -401,13 +523,13 @@ export default function ExpensesPage() {
       if (!exp.tags || !colFilters.tags.some(tag => exp.tags?.includes(tag))) return false;
     }
     if (colFilters.costCenter) {
-       const costCenterStr = `${exp.pageName || ''} ${exp.branchName || ''} ${exp.itemName || ''}`.toLowerCase();
-       if (!costCenterStr.includes(colFilters.costCenter.toLowerCase())) return false;
+      const costCenterStr = `${exp.pageName || ''} ${exp.branchName || ''} ${exp.itemName || ''}`.toLowerCase();
+      if (!costCenterStr.includes(colFilters.costCenter.toLowerCase())) return false;
     }
     if (colFilters.details && (!exp.details || !exp.details.toLowerCase().includes(colFilters.details.toLowerCase()))) return false;
     if (colFilters.amount) {
-       const amountStr = `${exp.amount || ''} ${exp.currency || ''}`.toLowerCase();
-       if (!amountStr.includes(colFilters.amount.toLowerCase())) return false;
+      const amountStr = `${exp.amount || ''} ${exp.currency || ''}`.toLowerCase();
+      if (!amountStr.includes(colFilters.amount.toLowerCase())) return false;
     }
 
     return true;
@@ -554,7 +676,7 @@ export default function ExpensesPage() {
               <span>التاريخ</span>
               <span>{renderSortIcon('date')}</span>
             </div>
-            <input type="text" className={styles.input} style={{ padding: '4px', fontSize: '12px' }} placeholder="بحث..." value={colFilters.date} onChange={e => setColFilters({...colFilters, date: e.target.value})} />
+            <input type="text" className={styles.input} style={{ padding: '4px', fontSize: '12px' }} placeholder="بحث..." value={colFilters.date} onChange={e => setColFilters({ ...colFilters, date: e.target.value })} />
           </div>
         </th>
         <th style={{ verticalAlign: 'top', minWidth: '150px' }}>
@@ -564,10 +686,20 @@ export default function ExpensesPage() {
               <span>{renderSortIcon('category')}</span>
             </div>
             <div style={{ position: 'relative' }}>
-              <div 
-                className={styles.input} 
+              <div
+                className={styles.input}
+                tabIndex={0}
+                role="button"
                 style={{ padding: '4px', fontSize: '12px', minHeight: '26px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
                 onClick={() => setIsCatFilterOpen(!isCatFilterOpen)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.code === 'NumpadEnter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsCatFilterOpen(prev => !prev);
+                  } else if (e.key === 'Escape') {
+                    setIsCatFilterOpen(false);
+                  }
+                }}
               >
                 <span>{colFilters.category.length > 0 ? `محدد (${colFilters.category.length})` : 'الكل'}</span>
                 <span>▼</span>
@@ -575,23 +707,23 @@ export default function ExpensesPage() {
               {isCatFilterOpen && (
                 <div style={{ position: 'absolute', top: '100%', right: 0, zIndex: 100, background: 'var(--card-bg, #1e293b)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '0.5rem', maxHeight: '200px', overflowY: 'auto', minWidth: '150px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', marginBottom: '0.5rem', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '0.25rem' }}>
-                    <input 
-                      type="checkbox" 
-                      checked={colFilters.category.length === 0} 
-                      onChange={() => setColFilters({...colFilters, category: []})}
+                    <input
+                      type="checkbox"
+                      checked={colFilters.category.length === 0}
+                      onChange={() => setColFilters({ ...colFilters, category: [] })}
                     />
                     <span style={{ fontSize: '12px' }}>الكل</span>
                   </label>
                   {categories.map(c => (
                     <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', marginBottom: '0.25rem' }}>
-                      <input 
-                        type="checkbox" 
+                      <input
+                        type="checkbox"
                         checked={colFilters.category.includes(c.name)}
                         onChange={(e) => {
                           if (e.target.checked) {
-                            setColFilters({...colFilters, category: [...colFilters.category, c.name]});
+                            setColFilters({ ...colFilters, category: [...colFilters.category, c.name] });
                           } else {
-                            setColFilters({...colFilters, category: colFilters.category.filter(cat => cat !== c.name)});
+                            setColFilters({ ...colFilters, category: colFilters.category.filter(cat => cat !== c.name) });
                           }
                         }}
                       />
@@ -609,7 +741,7 @@ export default function ExpensesPage() {
               <span>المركز المالي</span>
               <span>{renderSortIcon('costCenter')}</span>
             </div>
-            <input type="text" className={styles.input} style={{ padding: '4px', fontSize: '12px' }} placeholder="بحث..." value={colFilters.costCenter} onChange={e => setColFilters({...colFilters, costCenter: e.target.value})} />
+            <input type="text" className={styles.input} style={{ padding: '4px', fontSize: '12px' }} placeholder="بحث..." value={colFilters.costCenter} onChange={e => setColFilters({ ...colFilters, costCenter: e.target.value })} />
           </div>
         </th>
         <th style={{ verticalAlign: 'top', minWidth: '150px' }}>
@@ -618,10 +750,20 @@ export default function ExpensesPage() {
               <span>الوسوم</span>
             </div>
             <div style={{ position: 'relative' }}>
-              <div 
-                className={styles.input} 
+              <div
+                className={styles.input}
+                tabIndex={0}
+                role="button"
                 style={{ padding: '4px', fontSize: '12px', minHeight: '26px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
                 onClick={() => setIsTagFilterOpen(!isTagFilterOpen)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.code === 'NumpadEnter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsTagFilterOpen(prev => !prev);
+                  } else if (e.key === 'Escape') {
+                    setIsTagFilterOpen(false);
+                  }
+                }}
               >
                 <span>{colFilters.tags.length > 0 ? `محدد (${colFilters.tags.length})` : 'الكل'}</span>
                 <span>▼</span>
@@ -629,21 +771,21 @@ export default function ExpensesPage() {
               {isTagFilterOpen && (
                 <div style={{ position: 'absolute', top: '100%', right: 0, zIndex: 100, background: 'var(--card-bg, #1e293b)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '0.5rem', maxHeight: '200px', overflowY: 'auto', minWidth: '150px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', marginBottom: '0.5rem', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '0.25rem' }}>
-                    <input 
-                      type="checkbox" 
-                      checked={colFilters.tags.length === 0} 
-                      onChange={() => setColFilters({...colFilters, tags: []})}
+                    <input
+                      type="checkbox"
+                      checked={colFilters.tags.length === 0}
+                      onChange={() => setColFilters({ ...colFilters, tags: [] })}
                     />
                     <span style={{ fontSize: '12px' }}>الكل</span>
                   </label>
                   {tagsList.map(t => (
                     <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', marginBottom: '0.25rem' }}>
-                      <input 
-                        type="checkbox" 
+                      <input
+                        type="checkbox"
                         checked={colFilters.tags.includes(t.name)}
                         onChange={(e) => {
-                          if (e.target.checked) setColFilters({...colFilters, tags: [...colFilters.tags, t.name]});
-                          else setColFilters({...colFilters, tags: colFilters.tags.filter(tag => tag !== t.name)});
+                          if (e.target.checked) setColFilters({ ...colFilters, tags: [...colFilters.tags, t.name] });
+                          else setColFilters({ ...colFilters, tags: colFilters.tags.filter(tag => tag !== t.name) });
                         }}
                       />
                       <span style={{ fontSize: '12px' }}>{t.name}</span>
@@ -660,7 +802,7 @@ export default function ExpensesPage() {
               <span>البيان / التفاصيل</span>
               <span>{renderSortIcon('details')}</span>
             </div>
-            <input type="text" className={styles.input} style={{ padding: '4px', fontSize: '12px' }} placeholder="بحث..." value={colFilters.details} onChange={e => setColFilters({...colFilters, details: e.target.value})} />
+            <input type="text" className={styles.input} style={{ padding: '4px', fontSize: '12px' }} placeholder="بحث..." value={colFilters.details} onChange={e => setColFilters({ ...colFilters, details: e.target.value })} />
           </div>
         </th>
         <th style={{ verticalAlign: 'top' }}>
@@ -675,7 +817,7 @@ export default function ExpensesPage() {
               <span>المبلغ</span>
               <span>{renderSortIcon('amount')}</span>
             </div>
-            <input type="text" className={styles.input} style={{ padding: '4px', fontSize: '12px' }} placeholder="بحث..." value={colFilters.amount} onChange={e => setColFilters({...colFilters, amount: e.target.value})} />
+            <input type="text" className={styles.input} style={{ padding: '4px', fontSize: '12px' }} placeholder="بحث..." value={colFilters.amount} onChange={e => setColFilters({ ...colFilters, amount: e.target.value })} />
           </div>
         </th>
         <th style={{ verticalAlign: 'top', textAlign: 'center', minWidth: '80px' }}>
@@ -691,18 +833,18 @@ export default function ExpensesPage() {
   return (
     <div className={styles.container}>
       {toast && <div className={`${styles.toast} ${styles[toast.type]}`}>{toast.message}</div>}
-      
+
       <header className={styles.header}>
         <h1 className={styles.title}>إدارة المصروفات</h1>
         <div className={styles.tabs}>
-          <button 
-            className={`${styles.tab} ${activeTab === 'current' ? styles.activeTab : ''}`} 
+          <button
+            className={`${styles.tab} ${activeTab === 'current' ? styles.activeTab : ''}`}
             onClick={() => { setActiveTab('current'); setSearchQuery(''); setShowArchivedInActive(false); }}
           >
             📋 المصروفات النشطة
           </button>
-          <button 
-            className={`${styles.tab} ${activeTab === 'archive' ? styles.activeTab : ''}`} 
+          <button
+            className={`${styles.tab} ${activeTab === 'archive' ? styles.activeTab : ''}`}
             onClick={() => { setActiveTab('archive'); setSearchQuery(''); }}
           >
             🗄️ أرشيف المصروفات
@@ -711,81 +853,259 @@ export default function ExpensesPage() {
       </header>
 
       {activeTab === 'current' && (
-        <form className={styles.card} onSubmit={handleSave}>
+        <form ref={expenseFormRef} className={styles.card} onSubmit={handleSave}>
           <div className={styles.formGrid}>
             <div className={styles.formGroup} style={{ position: 'relative' }}>
               <label className={styles.label}>الفئة</label>
-              <div 
-                className={styles.select} 
-                onClick={() => setCatOpen(true)}
-                style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-              >
-                <span>{categories.find(c => c.id === categoryId)?.name || 'اختر الفئة...'}</span>
-                <span style={{ fontSize: '0.8em' }}>▼</span>
-              </div>
-              <input type="text" value={categoryId} required style={{ opacity: 0, position: 'absolute', height: 0, width: 0 }} readOnly />
-              {catOpen && (
-                <>
-                  <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 99 }} onClick={() => setCatOpen(false)} />
-                  <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#1e1e2d', border: '1px solid #3b3b4f', borderRadius: '8px', zIndex: 100, maxHeight: '250px', overflowY: 'auto', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', marginTop: '4px' }}>
-                    <div style={{ padding: '8px', position: 'sticky', top: 0, background: '#1e1e2d', borderBottom: '1px solid #3b3b4f' }}>
-                      <input 
-                        autoFocus 
-                        type="text" 
-                        style={{ width: '100%', padding: '8px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '4px', color: '#fff', outline: 'none' }} 
-                        placeholder="ابحث عن الفئة..."
-                        value={catSearch}
-                        onChange={e => setCatSearch(e.target.value)}
-                      />
-                    </div>
-                    {categories.filter(c => c.name.toLowerCase().includes(catSearch.toLowerCase())).map(c => (
-                      <div 
-                        key={c.id} 
-                        style={{ padding: '10px 12px', cursor: 'pointer', color: '#fff', borderBottom: '1px solid rgba(255,255,255,0.05)' }}
-                        onClick={() => { setCategoryId(c.id); setCatOpen(false); setCatSearch(''); }}
-                        onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.1)'}
-                        onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                      >
-                        {c.name}
-                      </div>
-                    ))}
-                    {categories.filter(c => c.name.toLowerCase().includes(catSearch.toLowerCase())).length === 0 && (
-                      <div style={{ padding: '10px 12px', color: 'rgba(255,255,255,0.5)', textAlign: 'center' }}>لا توجد نتائج</div>
-                    )}
-                  </div>
-                </>
-              )}
+              <SearchableSelect
+                className={styles.select}
+                options={categories.map(c => ({ value: c.id, label: c.name }))}
+                value={categoryId}
+                onChange={setCategoryId}
+                placeholder="اختر الفئة..."
+                searchPlaceholder="ابحث عن الفئة..."
+                required
+              />
             </div>
-            <div className={styles.formGroup}><label className={styles.label}>المبلغ</label><div className={styles.amountWrapper}><input type="text" inputMode="numeric" className={`${styles.input} ${styles.amountInput}`} value={amount ? amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",") : ""} onChange={e => setAmount(e.target.value.replace(/,/g, ""))} required placeholder="0.00" /><select className={styles.select} value={currency} onChange={e => setCurrency(e.target.value)}><option value="IQD">د.ع</option><option value="USD">$</option></select></div></div>
-            <div className={styles.formGroup}><label className={styles.label}>دُفع من محفظة (إلزامي)</label><select className={styles.select} value={selectedWalletId} onChange={e => setSelectedWalletId(e.target.value)} required disabled={!!editingId}><option value="">اختر المحفظة...</option>{wallets.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+            <div className={styles.formGroup}>
+              <label className={styles.label}>المبلغ</label>
+              <div className={styles.amountWrapper}>
+                <div
+                  ref={amountWrapperRef}
+                  data-nav-field="true"
+                  tabIndex={0}
+                  className={styles.navFieldWrapper}
+                  style={{ flex: 1, display: 'flex' }}
+                  onClick={() => {
+                    setEditingField('amount');
+                    setTimeout(() => amountInputRef.current?.focus(), 0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (editingField !== 'amount' && (e.key === 'Enter' || e.code === 'NumpadEnter')) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setEditingField('amount');
+                      setTimeout(() => {
+                        amountInputRef.current?.focus();
+                        amountInputRef.current?.select();
+                      }, 0);
+                    }
+                  }}
+                >
+                  <input
+                    ref={amountInputRef}
+                    type="text"
+                    inputMode="numeric"
+                    tabIndex={editingField === 'amount' ? 0 : -1}
+                    readOnly={editingField !== 'amount'}
+                    className={`${styles.input} ${styles.amountInput}`}
+                    style={{
+                      width: '100%',
+                      cursor: editingField === 'amount' ? 'text' : 'pointer',
+                      borderColor: editingField === 'amount' ? '#10b981' : undefined,
+                      boxShadow: editingField === 'amount' ? '0 0 0 3px rgba(16, 185, 129, 0.25)' : undefined
+                    }}
+                    value={amount ? amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",") : ""}
+                    onChange={e => setAmount(e.target.value.replace(/,/g, ""))}
+                    onBlur={() => setEditingField(prev => prev === 'amount' ? null : prev)}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' ||
+                        e.code === 'NumpadEnter' ||
+                        e.key === 'Escape' ||
+                        isQuickDoubleBackspace(e)
+                      ) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setEditingField(null);
+                        setTimeout(() => amountWrapperRef.current?.focus(), 0);
+                      }
+                    }}
+                    required
+                    placeholder="0.00"
+                  />
+                </div>
+                <SearchableSelect
+                  className={styles.select}
+                  style={{ width: '92px', flexShrink: 0 }}
+                  options={[
+                    { value: 'IQD', label: 'د.ع' },
+                    { value: 'USD', label: '$' }
+                  ]}
+                  value={currency}
+                  onChange={setCurrency}
+                  searchable={false}
+                />
+              </div>
+            </div>
+            <div className={styles.formGroup}>
+              <label className={styles.label}>دُفع من محفظة (إلزامي)</label>
+              <SearchableSelect
+                className={styles.select}
+                options={wallets.map(w => ({ value: w.id, label: w.name }))}
+                value={selectedWalletId}
+                onChange={setSelectedWalletId}
+                placeholder="اختر المحفظة..."
+                searchPlaceholder="ابحث عن المحفظة..."
+                required
+                disabled={!!editingId}
+              />
+            </div>
             <div className={styles.formGroup}>
               <label className={styles.label}>التاريخ</label>
               <div className={styles.dateInputWrapper}>
-                <input 
-                  type="date" 
-                  className={`${styles.input} ${date !== new Date().toISOString().split('T')[0] ? styles.notToday : ''}`} 
-                  value={date} 
-                  onChange={e => setDate(e.target.value)} 
-                  required 
-                />
+                <div
+                  ref={dateWrapperRef}
+                  data-nav-field="true"
+                  tabIndex={0}
+                  className={styles.navFieldWrapper}
+                  onClick={() => {
+                    setEditingField('date');
+                    setTimeout(() => dateInputRef.current?.focus(), 0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (editingField !== 'date' && (e.key === 'Enter' || e.code === 'NumpadEnter')) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setEditingField('date');
+                      setTimeout(() => {
+                        dateInputRef.current?.focus();
+                        try { (dateInputRef.current as any)?.showPicker?.(); } catch (_) { }
+                      }, 0);
+                    }
+                  }}
+                >
+                  <input
+                    ref={dateInputRef}
+                    type="date"
+                    tabIndex={editingField === 'date' ? 0 : -1}
+                    readOnly={editingField !== 'date'}
+                    className={`${styles.input} ${date !== new Date().toISOString().split('T')[0] ? styles.notToday : ''}`}
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      cursor: editingField === 'date' ? 'text' : 'pointer',
+                      borderColor: editingField === 'date' ? '#10b981' : undefined,
+                      boxShadow: editingField === 'date' ? '0 0 0 3px rgba(16, 185, 129, 0.25)' : undefined
+                    }}
+                    value={date}
+                    onChange={e => setDate(e.target.value)}
+                    onBlur={() => setEditingField(prev => prev === 'date' ? null : prev)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.code === 'NumpadEnter' || e.key === 'Escape' || isQuickDoubleBackspace(e)) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setEditingField(null);
+                        setTimeout(() => dateWrapperRef.current?.focus(), 0);
+                      }
+                    }}
+                    required
+                  />
+                </div>
                 {date !== new Date().toISOString().split('T')[0] && <span className={styles.dateWarning}>⚠️ انتبه! ليس تاريخ اليوم</span>}
               </div>
             </div>
             <div className={`${styles.formGroup} ${styles.detailsGroup}`}>
               <label className={styles.label}>البيان / التفاصيل</label>
-              <textarea className={styles.input} style={{ height: '100%', minHeight: '120px', resize: 'vertical' }} value={details} onChange={e => setDetails(e.target.value)} required placeholder="اكتب التفاصيل هنا..." />
+              <div
+                ref={detailsWrapperRef}
+                data-nav-field="true"
+                tabIndex={0}
+                className={styles.navFieldWrapper}
+                style={{ height: '100%', display: 'flex' }}
+                onClick={() => {
+                  setEditingField('details');
+                  setTimeout(() => detailsInputRef.current?.focus(), 0);
+                }}
+                onKeyDown={(e) => {
+                  if (editingField !== 'details' && (e.key === 'Enter' || e.code === 'NumpadEnter')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setEditingField('details');
+                    setTimeout(() => detailsInputRef.current?.focus(), 0);
+                  }
+                }}
+              >
+                <textarea
+                  ref={detailsInputRef}
+                  tabIndex={editingField === 'details' ? 0 : -1}
+                  readOnly={editingField !== 'details'}
+                  className={styles.input}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    minHeight: '120px',
+                    resize: 'vertical',
+                    cursor: editingField === 'details' ? 'text' : 'pointer',
+                    borderColor: editingField === 'details' ? '#10b981' : undefined,
+                    boxShadow: editingField === 'details' ? '0 0 0 3px rgba(16, 185, 129, 0.25)' : undefined
+                  }}
+                  value={details}
+                  onChange={e => setDetails(e.target.value)}
+                  onBlur={() => setEditingField(prev => prev === 'details' ? null : prev)}
+                  onKeyDown={(e) => {
+                    if (
+                      ((e.key === 'Enter' || e.code === 'NumpadEnter') && !e.shiftKey) ||
+                      e.key === 'Escape' ||
+                      isQuickDoubleBackspace(e)
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setEditingField(null);
+                      setTimeout(() => detailsWrapperRef.current?.focus(), 0);
+                    }
+                  }}
+                  required
+                  placeholder="اكتب التفاصيل هنا..."
+                />
+              </div>
             </div>
-            <div className={styles.formGroup}><label className={styles.label}>البيج (اختياري)</label><select className={styles.select} value={selectedPageId} onChange={e => { setSelectedPageId(e.target.value); setSelectedBranchId(''); setSelectedItemId(''); }}><option value="">اختر البيج...</option>{pages.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
-            <div className={styles.formGroup}><label className={styles.label}>الفرع (اختياري)</label><select className={styles.select} value={selectedBranchId} onChange={e => { setSelectedBranchId(e.target.value); setSelectedItemId(''); }} disabled={!selectedPageId}><option value="">اختر الفرع...</option>{allCategories.filter(b => b.pageId === selectedPageId).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>
-            <div className={styles.formGroup}><label className={styles.label}>الصنف (اختياري)</label><select className={styles.select} value={selectedItemId} onChange={e => setSelectedItemId(e.target.value)} disabled={!selectedBranchId}><option value="">اختر الصنف...</option>{allProducts.filter(i => i.categoryId === selectedBranchId).map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select></div>
+            <div className={styles.formGroup}>
+              <label className={styles.label}>البيج (اختياري)</label>
+              <SearchableSelect
+                className={styles.select}
+                options={pages.map(p => ({ value: p.id, label: p.name }))}
+                value={selectedPageId}
+                onChange={(val) => { setSelectedPageId(val); setSelectedBranchId(''); setSelectedItemId(''); }}
+                placeholder="اختر البيج..."
+                searchPlaceholder="ابحث عن البيج..."
+                clearable
+              />
+            </div>
+            <div className={styles.formGroup}>
+              <label className={styles.label}>الفرع (اختياري)</label>
+              <SearchableSelect
+                className={styles.select}
+                options={allCategories.filter(b => b.pageId === selectedPageId).map(b => ({ value: b.id, label: b.name }))}
+                value={selectedBranchId}
+                onChange={(val) => { setSelectedBranchId(val); setSelectedItemId(''); }}
+                placeholder="اختر الفرع..."
+                searchPlaceholder="ابحث عن الفرع..."
+                clearable
+                disabled={!selectedPageId}
+              />
+            </div>
+            <div className={styles.formGroup}>
+              <label className={styles.label}>الصنف (اختياري)</label>
+              <SearchableSelect
+                className={styles.select}
+                options={allProducts.filter(i => i.categoryId === selectedBranchId).map(i => ({ value: i.id, label: i.name }))}
+                value={selectedItemId}
+                onChange={setSelectedItemId}
+                placeholder="اختر الصنف..."
+                searchPlaceholder="ابحث عن الصنف..."
+                clearable
+                disabled={!selectedBranchId}
+              />
+            </div>
             <div className={styles.formGroup}>
               <label className={styles.label}>الوسوم / الإشارات (اختياري)</label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', background: 'var(--card-bg, rgba(0,0,0,0.2))', padding: '0.5rem', borderRadius: '8px', minHeight: '42px', border: '1px solid rgba(255,255,255,0.1)' }}>
                 {tagsList.length === 0 ? <span style={{ fontSize: '12px', color: '#888' }}>لا توجد وسوم. أضفها من الإعدادات.</span> : null}
                 {tagsList.map(tag => (
                   <label key={tag.id} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', cursor: 'pointer', background: selectedTags.includes(tag.name) ? 'var(--primary, #8b5cf6)' : 'rgba(255,255,255,0.1)', padding: '4px 8px', borderRadius: '12px', fontSize: '12px', color: '#fff', transition: '0.2s' }}>
-                    <input 
-                      type="checkbox" 
+                    <input
+                      type="checkbox"
                       style={{ display: 'none' }}
                       checked={selectedTags.includes(tag.name)}
                       onChange={(e) => {
@@ -800,11 +1120,11 @@ export default function ExpensesPage() {
             </div>
             <div className={styles.formGroup}>
               <label className={styles.label}>صور الفاتورة / الوصل (اختياري)</label>
-              <input 
-                type="file" 
+              <input
+                type="file"
                 multiple
                 ref={fileInputRef}
-                accept="image/*" 
+                accept="image/*"
                 onChange={async e => {
                   const files = Array.from(e.target.files || []);
                   if (files.length > 0) {
@@ -821,15 +1141,16 @@ export default function ExpensesPage() {
                       setIsUploading(false);
                     }
                   }
-                }} 
+                }}
                 style={{ display: 'none' }}
               />
 
               {imagePreviews.length === 0 ? (
-                <button 
-                  type="button" 
+                <button
+                  type="button"
+                  data-nav-field="true"
                   onClick={() => fileInputRef.current?.click()}
-                  className={styles.uploadAreaBtn}
+                  className={`${styles.uploadAreaBtn} ${styles.navFieldWrapper}`}
                 >
                   📁 اختيار صور الفاتورة
                 </button>
@@ -839,12 +1160,12 @@ export default function ExpensesPage() {
                     {imagePreviews.map((preview, index) => (
                       <div key={index} className={styles.previewItem}>
                         <img src={preview} alt={`Preview ${index + 1}`} className={styles.previewImage} />
-                        <button 
-                          type="button" 
+                        <button
+                          type="button"
                           onClick={() => {
                             setImagePreviews(prev => prev.filter((_, i) => i !== index));
                             setImageUrls(prev => prev.filter((_, i) => i !== index));
-                          }} 
+                          }}
                           className={styles.removeImageBtnSmall}
                           title="حذف الصورة"
                         >
@@ -854,14 +1175,14 @@ export default function ExpensesPage() {
                     ))}
                   </div>
                   <div className={styles.imageActionButtonsRow}>
-                    <button 
+                    <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       className={styles.addImageBtnInline}
                     >
                       ➕ إضافة صورة
                     </button>
-                    <button 
+                    <button
                       type="button"
                       onClick={() => {
                         setImagePreviews([]);
@@ -877,7 +1198,7 @@ export default function ExpensesPage() {
             </div>
           </div>
           <div className={styles.formActions}>
-            <button type="submit" className={styles.submitBtn} disabled={isUploading}>
+            <button type="submit" data-nav-field="true" className={`${styles.submitBtn} ${styles.navFieldWrapper}`} disabled={isUploading}>
               {isUploading ? '⏳ جاري ضغط الصور...' : editingId ? '🔄 تحديث العملية' : '💾 حفظ العملية'}
             </button>
             {editingId && <button type="button" className={styles.cancelBtn} onClick={resetForm} disabled={isUploading}>إلغاء التعديل</button>}
@@ -906,8 +1227,8 @@ export default function ExpensesPage() {
           )}
         </div>
         {activeTab === 'current' ? (
-          <button 
-            className={`${styles.showArchivedBtn} ${showArchivedInActive ? styles.activeToggle : ''}`} 
+          <button
+            className={`${styles.showArchivedBtn} ${showArchivedInActive ? styles.activeToggle : ''}`}
             onClick={() => setShowArchivedInActive(!showArchivedInActive)}
           >
             {showArchivedInActive ? '🚫 إخفاء المؤرشفة' : '📂 إظهار المؤرشفة مع النشطة'}
@@ -918,8 +1239,8 @@ export default function ExpensesPage() {
       </div>
 
       <div className={styles.summaryToggleContainer}>
-        <button 
-          className={styles.summaryToggleBtn} 
+        <button
+          className={styles.summaryToggleBtn}
           onClick={() => setShowSummary(!showSummary)}
         >
           {showSummary ? '📊 إخفاء خلاصة المصروفات المجمّعة' : '📊 عرض خلاصة وإجمالي المصروفات بالتفصيل'}
@@ -969,7 +1290,7 @@ export default function ExpensesPage() {
 
                 return (
                   <div key={pageKey} className={styles.treeNode}>
-                    <div 
+                    <div
                       className={`${styles.nodeHeader} ${styles.pageNode}`}
                       onClick={() => hasBranches && toggleSummaryPage(pageKey)}
                       style={{ cursor: hasBranches ? 'pointer' : 'default' }}
@@ -993,7 +1314,7 @@ export default function ExpensesPage() {
 
                           return (
                             <div key={branchKey} className={styles.treeNode}>
-                              <div 
+                              <div
                                 className={`${styles.nodeHeader} ${styles.branchNode}`}
                                 onClick={() => hasItems && toggleSummaryBranch(branchKey)}
                                 style={{ cursor: hasItems ? 'pointer' : 'default' }}
@@ -1043,13 +1364,13 @@ export default function ExpensesPage() {
               <div key={m} className={styles.archiveGroup}>
                 <div className={styles.monthHeader}>
                   <span>📅 شهر: {m}</span>
-                  <span className={styles.monthTotal}>إجمالي: {grouped[m].reduce((s:any, e:any) => s + (e.currency === 'IQD' ? e.amount : 0), 0).toLocaleString('en-US')} د.ع / {grouped[m].reduce((s:any, e:any) => s + (e.currency === 'USD' ? e.amount : 0), 0).toLocaleString('en-US')} $</span>
+                  <span className={styles.monthTotal}>إجمالي: {grouped[m].reduce((s: any, e: any) => s + (e.currency === 'IQD' ? e.amount : 0), 0).toLocaleString('en-US')} د.ع / {grouped[m].reduce((s: any, e: any) => s + (e.currency === 'USD' ? e.amount : 0), 0).toLocaleString('en-US')} $</span>
                 </div>
                 <div className={styles.tableContainer}>
                   <table className={styles.table}>
                     {renderTableHeader()}
                     <tbody>
-                      {grouped[m].map((exp:any) => (
+                      {grouped[m].map((exp: any) => (
                         <tr key={exp.id}>
                           <td>{exp.date}{exp.time && <span className={styles.timeText}>🕒 {exp.time}</span>}</td>
                           <td><span className={styles.categoryTag}>{exp.categoryName}</span></td>
@@ -1065,17 +1386,17 @@ export default function ExpensesPage() {
                           </td>
                           <td>
                             {exp.imageUrls && exp.imageUrls.length > 0 ? (
-                              <button 
+                              <button
                                 type="button"
-                                onClick={() => setActiveImagesList(exp.imageUrls || [])} 
+                                onClick={() => setActiveImagesList(exp.imageUrls || [])}
                                 className={styles.attachmentBtnLink}
                               >
                                 🖼️ عرض الوصل ({exp.imageUrls.length})
                               </button>
                             ) : exp.imageUrl ? (
-                              <button 
+                              <button
                                 type="button"
-                                onClick={() => setActiveImagesList([exp.imageUrl || ''])} 
+                                onClick={() => setActiveImagesList([exp.imageUrl || ''])}
                                 className={styles.attachmentBtnLink}
                               >
                                 🖼️ عرض الوصل (1)
@@ -1121,17 +1442,17 @@ export default function ExpensesPage() {
                     </td>
                     <td>
                       {exp.imageUrls && exp.imageUrls.length > 0 ? (
-                        <button 
+                        <button
                           type="button"
-                          onClick={() => setActiveImagesList(exp.imageUrls || [])} 
+                          onClick={() => setActiveImagesList(exp.imageUrls || [])}
                           className={styles.attachmentBtnLink}
                         >
                           🖼️ عرض الوصل ({exp.imageUrls.length})
                         </button>
                       ) : exp.imageUrl ? (
-                        <button 
+                        <button
                           type="button"
-                          onClick={() => setActiveImagesList([exp.imageUrl || ''])} 
+                          onClick={() => setActiveImagesList([exp.imageUrl || ''])}
                           className={styles.attachmentBtnLink}
                         >
                           🖼️ عرض الوصل (1)

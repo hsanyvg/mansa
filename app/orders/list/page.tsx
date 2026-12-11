@@ -12,15 +12,45 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { createJenniShipment } from '../../../lib/jenni-api';
 import { createPrimeShipment } from '../../../lib/prime-api';
 import { createAlbarqShipment } from '../../../lib/albarq-api';
+import { generateFastLabelsPdfBlob, downloadPdfsAsZip, openDatedSubDirectory, writeBlobToDirectory, triggerBlobDownload, LabelOrderPayload } from '../../../lib/exportLabelsPdf';
 import * as XLSX from 'xlsx';
 
 export default function OrdersListPage() {
   const [orders, setOrders] = useState<any[]>([]);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [showCompanyModal, setShowCompanyModal] = useState(false);
-  const [printModalState, setPrintModalState] = useState<{ show: boolean; size: string; template?: 'spire' | 'default' }>({ show: false, size: '100x100', template: 'spire' });
+  const [printModalState, setPrintModalState] = useState<{ show: boolean; size: string }>({ show: false, size: '100x150' });
   const [printStoreNameMode, setPrintStoreNameMode] = useState<'auto' | 'custom'>('auto');
   const [customPrintStoreName, setCustomPrintStoreName] = useState<string>('');
+  const [showBatchPdfModal, setShowBatchPdfModal] = useState<boolean>(false);
+  const [batchPdfSelectedKeys, setBatchPdfSelectedKeys] = useState<string[]>([]);
+  const [batchPdfCustomNames, setBatchPdfCustomNames] = useState<Record<string, string>>({});
+  const [batchPdfConfig, setBatchPdfConfig] = useState<{
+    template: 'default';
+    size: '100x100' | '100x150' | '80x120';
+    includeDeliveryCost: boolean;
+    downloadMode: 'folder' | 'direct' | 'zip';
+  }>({
+    template: 'default',
+    size: '100x150',
+    includeDeliveryCost: true,
+    downloadMode: 'folder'
+  });
+  const [batchPdfProgress, setBatchPdfProgress] = useState<{
+    active: boolean;
+    currentFile: number;
+    totalFiles: number;
+    currentProductName: string;
+    currentLabel: number;
+    totalLabels: number;
+  }>({
+    active: false,
+    currentFile: 0,
+    totalFiles: 0,
+    currentProductName: '',
+    currentLabel: 0,
+    totalLabels: 0
+  });
 
   useEffect(() => {
     try {
@@ -1360,6 +1390,15 @@ export default function OrdersListPage() {
     const pageMap: Record<string, { id: string; name: string; orderCount: number; quantity: number; orderIds: string[] }> = {};
     const mainCatMap: Record<string, { id: string; name: string; orderCount: number; quantity: number; orderIds: string[] }> = {};
     const subCatMap: Record<string, { id: string; name: string; orderCount: number; quantity: number; orderIds: string[] }> = {};
+    const batchGroupMap: Record<string, { id: string; name: string; orderCount: number; quantity: number; orderIds: string[]; isMultiProduct?: boolean }> = {};
+    const multiProductGroup: { id: string; name: string; orderCount: number; quantity: number; orderIds: string[]; isMultiProduct: boolean } = {
+      id: '__multi_product_orders__',
+      name: 'طلبات متعددة المنتجات',
+      orderCount: 0,
+      quantity: 0,
+      orderIds: [],
+      isMultiProduct: true
+    };
 
     let totalOrdersCount = statsFilteredOrders.length;
     let totalItemsQuantity = 0;
@@ -1444,6 +1483,29 @@ export default function OrdersListPage() {
         }
       });
 
+      // Group each order ONCE for Batch PDF export (no duplicate receipts for multi-product orders)
+      if (seenProdInOrder.size > 1) {
+        multiProductGroup.orderCount += 1;
+        multiProductGroup.quantity += orderTotalQty;
+        multiProductGroup.orderIds.push(order.id);
+      } else if (seenProdInOrder.size === 1) {
+        const onlyKey = Array.from(seenProdInOrder)[0];
+        const prodInfo = prodMap[onlyKey];
+        if (!batchGroupMap[onlyKey]) {
+          batchGroupMap[onlyKey] = {
+            id: onlyKey,
+            name: prodInfo?.name || 'غير محدد',
+            orderCount: 0,
+            quantity: 0,
+            orderIds: [],
+            isMultiProduct: false
+          };
+        }
+        batchGroupMap[onlyKey].orderCount += 1;
+        batchGroupMap[onlyKey].quantity += orderTotalQty;
+        batchGroupMap[onlyKey].orderIds.push(order.id);
+      }
+
       if (statusKey === 'delivered' || statusKey === 'delivered_settled' || statusKey === 'partial' || statusKey === 'partial_settled') {
         deliveredCount += 1;
         deliveredAmount += orderTotalAmount;
@@ -1470,12 +1532,17 @@ export default function OrdersListPage() {
     const cancelledPct = baseCountForPct > 0 ? ((cancelledCount / baseCountForPct) * 100).toFixed(1) : '0';
 
     const productsList = Object.values(prodMap).sort((a, b) => b.orderCount - a.orderCount);
+    const batchPdfGroups = Object.values(batchGroupMap).sort((a, b) => b.orderCount - a.orderCount);
+    if (multiProductGroup.orderCount > 0) {
+      batchPdfGroups.push(multiProductGroup);
+    }
     const pagesList = Object.values(pageMap).sort((a, b) => b.orderCount - a.orderCount);
     const mainCatList = Object.values(mainCatMap).sort((a, b) => b.orderCount - a.orderCount);
     const subCatList = Object.values(subCatMap).sort((a, b) => b.orderCount - a.orderCount);
 
     return {
       productsList,
+      batchPdfGroups,
       pagesList,
       mainCatList,
       subCatList,
@@ -3473,22 +3540,15 @@ export default function OrdersListPage() {
     return customPrintStoreName.trim() || (pagesDb.length > 0 ? pagesDb[0].name : 'متجرنا');
   };
 
-  const handlePrintLabels = (size = '100x100', includeDeliveryCost = false, template: 'spire' | 'default' = 'spire', specificOrders?: any[]) => {
-    const ordersToPrint = specificOrders && specificOrders.length > 0
-      ? specificOrders
-      : (selectedOrders.length > 0 ? selectedOrders : filteredOrders);
-
-    if (ordersToPrint.length === 0) {
-      setNotificationModal({ show: true, message: 'لا يوجد طلبات للطباعة' });
-      return;
-    }
-
-    const isSpire = template === 'spire';
-
+  const buildLabelsHtml = (
+    ordersToPrint: any[],
+    size = '100x150',
+    includeDeliveryCost = false
+  ) => {
     const printContent = `
       <html dir="rtl" lang="ar">
       <head>
-        <title>${isSpire ? 'وصل استلام سبير SPIRE' : 'طباعة وصولات'}</title>
+        <title>طباعة وصولات</title>
         <style>
           @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&family=Montserrat:wght@800;900&display=swap');
           @page { size: ${size === '100x150' ? '100mm 150mm' : size === '80x120' ? '80mm 120mm' : '100mm 100mm'}; margin: 0; }
@@ -3507,7 +3567,7 @@ export default function OrdersListPage() {
             width: 100mm; 
             height: ${size === '100x150' ? '148mm' : size === '80x120' ? '118mm' : '94mm'};
             page-break-after: always; 
-            padding: ${isSpire ? (size === '100x150' ? '8mm 8mm 6mm 8mm' : '5mm 6mm 5mm 6mm') : (size === '100x100' ? '2mm 3.5mm 5mm 3.5mm' : '5mm')}; 
+            padding: ${size === '100x100' ? '2mm 3.5mm 5mm 3.5mm' : '5mm'}; 
             box-sizing: border-box;
             display: flex;
             flex-direction: column;
@@ -3518,171 +3578,8 @@ export default function OrdersListPage() {
           }
           .receipt:last-child { page-break-after: auto; }
 
-          /* SPIRE Specific Styles */
-          .spire-receipt {
-            width: 100mm;
-            height: ${size === '100x150' ? '146mm' : '94mm'};
-            max-height: ${size === '100x150' ? '146mm' : '94mm'};
-            padding: ${size === '100x150' ? '6mm 6mm 6mm 6mm' : '3mm 5mm 5mm 5mm'};
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            background-color: #fff;
-            overflow: hidden;
-            position: relative;
-          }
-          .spire-header {
-            direction: ltr; /* Keeps Logo on the Left and Title on the Right */
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            margin-bottom: ${size === '100x150' ? '12px' : '2px'};
-            padding-bottom: 2px;
-          }
-          .spire-logo-box {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-          }
-          .spire-brand-col {
-            display: flex;
-            flex-direction: column;
-            align-items: flex-start;
-            text-align: left;
-          }
-          .spire-brand-title {
-            font-family: 'Montserrat', Arial, sans-serif;
-            font-size: 18pt;
-            font-weight: 900;
-            letter-spacing: 0.5px;
-            line-height: 0.95;
-            color: #111;
-          }
-          .spire-brand-sub {
-            font-size: 6.8pt;
-            font-weight: 700;
-            color: #333;
-            margin-top: 2px;
-            white-space: nowrap;
-          }
-          .spire-title-col {
-            direction: rtl;
-            text-align: right;
-            display: flex;
-            flex-direction: column;
-            align-items: flex-end;
-          }
-          .spire-voucher-title {
-            font-size: 13.5pt;
-            font-weight: 700;
-            color: #222;
-            line-height: 1.05;
-          }
-          .spire-voucher-num {
-            display: flex;
-            align-items: center;
-            gap: 5px;
-            font-size: 13pt;
-            font-weight: 900;
-            color: #000;
-            margin-top: 3px;
-            letter-spacing: 0.5px;
-          }
-          .spire-fields-body {
-            direction: rtl;
-            display: flex;
-            flex-direction: column;
-            gap: ${size === '100x150' ? '12px' : '4px'};
-            margin: auto 0;
-          }
-          .spire-field-row {
-            display: flex;
-            align-items: baseline;
-            gap: 5px;
-            font-size: ${size === '100x150' ? '12.5pt' : '11pt'};
-            line-height: 1.2;
-          }
-          .spire-field-label {
-            font-weight: 800;
-            color: #111;
-            min-width: 95px;
-            text-align: right;
-            white-space: nowrap;
-          }
-          .spire-field-val {
-            font-weight: 700;
-            color: #000;
-            flex: 1;
-            text-align: right;
-          }
-          .spire-field-val.price-highlight {
-            font-size: ${size === '100x150' ? '14pt' : '12.5pt'};
-            font-weight: 900;
-          }
-          .spire-footer-row {
-            direction: ltr; /* Keeps QR on Left, Serial Center, Notes on Right */
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-end;
-            margin-top: 2px;
-            padding-bottom: 2mm;
-          }
-          .spire-qr-group {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            width: 78px;
-          }
-          .spire-qr-instruction {
-            direction: rtl;
-            font-size: 5.8pt;
-            font-weight: 800;
-            color: #222;
-            text-align: center;
-            line-height: 1.15;
-            margin-bottom: 1px;
-          }
-          .spire-qr-arrow {
-            margin: 0 0 1px 0;
-          }
-          .spire-qr-canvas {
-            width: 66px;
-            height: 66px;
-            display: block;
-            background: #ffffff;
-            image-rendering: pixelated;
-            image-rendering: crisp-edges;
-          }
-          .spire-center-num {
-            font-size: 8.5pt;
-            font-weight: 700;
-            color: #444;
-            margin-bottom: 2px;
-          }
-          .spire-important-notes {
-            direction: rtl;
-            display: flex;
-            flex-direction: column;
-            align-items: flex-end;
-            text-align: right;
-            max-width: 60%;
-            margin-bottom: 2px;
-          }
-          .spire-notes-heading {
-            font-size: 8.5pt;
-            font-weight: 800;
-            color: #111;
-            margin-bottom: 2px;
-          }
-          .spire-note-text {
-            font-size: 6.8pt;
-            font-weight: 700;
-            color: #333;
-            line-height: 1.3;
-          }
           /* Default Layout Adjustments */
-          ${!isSpire && size === '100x100' ? `
+          ${size === '100x100' ? `
             .receipt {
               height: 96mm !important;
               max-height: 96mm !important;
@@ -3852,119 +3749,22 @@ export default function OrdersListPage() {
 
       const notesContent = [productNames, order.notes ? `ملاحظة: ${order.notes}` : ''].filter(Boolean).join(' | ');
       const notesLen = notesContent.length;
-      let notesFontSize = '7.8pt';
-      let notesLineHeight = '1.2';
+      let notesFontSize = '10pt';
+      let notesLineHeight = '1.25';
       if (is100x100) {
         if (notesLen > 140) {
-          notesFontSize = '6.2pt';
-          notesLineHeight = '1.1';
-        } else if (notesLen > 90) {
-          notesFontSize = '7pt';
+          notesFontSize = '7.5pt';
           notesLineHeight = '1.15';
+        } else if (notesLen > 90) {
+          notesFontSize = '8.5pt';
+          notesLineHeight = '1.2';
         } else if (notesLen > 50) {
-          notesFontSize = '7.6pt';
+          notesFontSize = '9.5pt';
           notesLineHeight = '1.2';
         } else {
-          notesFontSize = '8.2pt';
+          notesFontSize = '10.5pt';
           notesLineHeight = '1.25';
         }
-      }
-
-      if (isSpire) {
-        return `
-              <div class="spire-receipt">
-                <!-- Top Row: Logo Left, Title Right -->
-                <div class="spire-header">
-                  <!-- Left: SPIRE Logo + Icon -->
-                  <div class="spire-logo-box">
-                    <div class="spire-brand-col">
-                      <span class="spire-brand-title">SPIRE</span>
-                      <span class="spire-brand-sub">سبير نحو التوصيل السريع</span>
-                    </div>
-                    <svg width="34" height="34" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-                      <line x1="8" y1="36" x2="30" y2="36" stroke="#111" stroke-width="4.5" stroke-linecap="round"/>
-                      <line x1="2" y1="50" x2="36" y2="50" stroke="#111" stroke-width="4.5" stroke-linecap="round"/>
-                      <line x1="10" y1="64" x2="28" y2="64" stroke="#111" stroke-width="4.5" stroke-linecap="round"/>
-                      <circle cx="58" cy="50" r="32" stroke="#111" stroke-width="6"/>
-                      <path d="M42 38 L68 50 L42 62 L48 50 Z" fill="#111"/>
-                      <circle cx="58" cy="50" r="15" stroke="#111" stroke-width="2.5" stroke-dasharray="5 3"/>
-                    </svg>
-                  </div>
-
-                  <!-- Right: Title & Receipt Number -->
-                  <div class="spire-title-col">
-                    <div class="spire-voucher-title">وصل استلام</div>
-                    <div class="spire-voucher-num">
-                      <span>رقم الوصل :</span>
-                      <span>${finalReceiptNumber}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Middle Body Fields -->
-                <div class="spire-fields-body">
-                  <div class="spire-field-row">
-                    <span class="spire-field-label">اسم العميل :</span>
-                    <span class="spire-field-val">${order.customerName ? (order.customerName + (orderStoreName ? ' (' + orderStoreName + ')' : '')) : (orderStoreName || 'متجرنا')}</span>
-                  </div>
-
-                  <div class="spire-field-row">
-                    <span class="spire-field-label">هاتف الزبون :</span>
-                    <span class="spire-field-val" dir="ltr">${phone1 || '---'}</span>
-                  </div>
-
-                  ` + (phone2 ? `
-                  <div class="spire-field-row">
-                    <span class="spire-field-label">هاتف احتياطي :</span>
-                    <span class="spire-field-val" dir="ltr">${phone2}</span>
-                  </div>` : '') + `
-
-                  <div class="spire-field-row">
-                    <span class="spire-field-label">العنوان:</span>
-                    <span class="spire-field-val">${order.governorate || ''} ${order.region ? ' - ' + order.region : ''} ${order.addressDetails ? ' - ' + order.addressDetails : ''}</span>
-                  </div>
-
-                  <div class="spire-field-row">
-                    <span class="spire-field-label">السعر :</span>
-                    <span class="spire-field-val price-highlight">${new Intl.NumberFormat('en-US').format(priceVal)} د.ع</span>
-                  </div>
-
-                  ${productNames ? `
-                  <div class="spire-field-row" style="margin-top: 1px; font-size: 8.5pt; color: #333; border-top: 1px dashed #cbd5e1; padding-top: 2px;">
-                    <span class="spire-field-label" style="font-size: 8pt; color: #555; min-width: 65px;">المحتويات:</span>
-                    <span class="spire-field-val" style="font-size: 8.5pt;">${productNames}${order.notes ? ' | ' + order.notes : ''}</span>
-                  </div>` : ''}
-                </div>
-
-                <!-- Bottom Footer: QR Left, Serial Center, Notes Right -->
-                <div class="spire-footer-row">
-                  <!-- QR and Instruction on the LEFT -->
-                  <div class="spire-qr-group">
-                    <div class="spire-qr-instruction">
-                      من داخل التطبيق<br>
-                      وجه كاميرا هاتفك
-                    </div>
-                    <svg class="spire-qr-arrow" width="16" height="18" viewBox="0 0 24 28" fill="none">
-                      <path d="M12 2 C 19 6, 19 15, 12 20" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round"/>
-                      <path d="M8 15 L 12 20 L 16 15" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                    <canvas class="spire-qr-canvas" width="260" height="260" data-value="${finalReceiptNumber}"></canvas>
-                  </div>
-
-                  <!-- Center Number (Sequence of printed batch) -->
-                  <div class="spire-center-num">
-                    ${index + 1}
-                  </div>
-
-                  <!-- Notes on the RIGHT -->
-                  <div class="spire-important-notes">
-                    <div class="spire-notes-heading">ملاحظات مهمة</div>
-                    <div class="spire-note-text">1- يسقط حق المطالبة بالوصل بعد شهر من تاريخه.</div>
-                    <div class="spire-note-text">2- الشركة مسؤولة عن توصيل الطلبات فقط.</div>
-                  </div>
-                </div>
-              </div>
-            `;
       }
 
       return `
@@ -3992,23 +3792,22 @@ export default function OrdersListPage() {
               </div>
 
               <!-- Row 2: Store Info -->
-              <div class="store-info-row" style="display: flex; justify-content: space-between; align-items: center; margin-top: ${is100x100 ? '2px' : '10px'}; margin-bottom: ${is100x100 ? '2px' : '0'};">
-                <div style="font-size: ${is100x100 ? '9.5pt' : '11pt'}; font-weight: bold;">
+              <div class="store-info-row" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: ${is100x100 ? '2px' : '10px'}; margin-bottom: ${is100x100 ? '2px' : '0'};">
+                <div style="flex: 1; min-width: 0; font-size: ${is100x100 ? '9.5pt' : '11pt'}; font-weight: bold; text-align: right; line-height: 1.25;">
                   اسم المتجر: <span style="font-weight: 900;">${orderStoreName}</span>
                 </div>
-                <div style="text-align: center;">
+                <div style="flex-shrink: 0; text-align: center;">
                   <canvas class="qr-code" data-value="${orderId}" style="width: ${is100x100 ? '24px' : '32px'}; height: ${is100x100 ? '24px' : '32px'};"></canvas>
                   <div style="font-size: 6pt; color: #666; font-weight: bold;">رقم الوصل</div>
                   <div style="font-weight: bold; font-size: ${is100x100 ? '7.5pt' : '8pt'};">${orderId}</div>
                 </div>
-                <div style="width: ${is100x100 ? '60px' : '90px'}; height: ${is100x100 ? '24px' : '35px'};"></div>
               </div>
 
               <!-- Row 3: Middle Box -->
               <div class="middle-box" style="border: 1px solid #000; display: flex; margin-top: ${is100x100 ? '2px' : '10px'}; min-height: ${is100x100 ? (phone2 ? '128px' : '118px') : '205px'}; box-sizing: border-box; margin-bottom: ${is100x100 ? '3px' : '0'};">
-                <div class="middle-box-left" style="width: ${is100x100 ? '68%' : '65%'}; padding: ${is100x100 ? '3px 6px 6px 6px' : '10px'}; box-sizing: border-box; position: relative; display: flex; flex-direction: column;">
-                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: ${is100x100 ? '2px' : '15px'};">
-                      <div style="font-weight: 900; font-size: ${is100x100 ? '9pt' : '10pt'}; display: flex; align-items: center; gap: 4px; white-space: nowrap;">
+                <div class="middle-box-left" style="width: ${is100x100 ? '70%' : '69%'}; padding: ${is100x100 ? '3px 6px 6px 6px' : '10px'}; box-sizing: border-box; position: relative; display: flex; flex-direction: column;">
+                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: ${is100x100 ? '2px' : '12px'};">
+                      <div style="font-weight: 900; font-size: ${is100x100 ? '9pt' : '10.5pt'}; display: flex; align-items: center; gap: 4px; white-space: nowrap;">
                          معلومات الزبون <span style="font-size: ${is100x100 ? '10pt' : '12pt'};">👤</span>
                       </div>
                       <div style="background: #000; color: #fff; padding: ${is100x100 ? '2px 8px' : '4px 15px 4px 5px'}; font-weight: bold; font-size: ${is100x100 ? '9pt' : '10pt'}; clip-path: polygon(0 0, 100% 0, 85% 50%, 100% 100%, 0 100%); width: ${is100x100 ? '90px' : '110px'}; text-align: center; margin-left: ${is100x100 ? '-6px' : '-10px'};">
@@ -4016,36 +3815,36 @@ export default function OrdersListPage() {
                       </div>
                    </div>
                    
-                   <table style="width: 100%; font-size: ${is100x100 ? '7.8pt' : '8pt'}; font-weight: bold; border-collapse: separate; border-spacing: ${is100x100 ? '0 1px' : '0 4px'};">
+                   <table style="width: 100%; font-size: ${is100x100 ? '8.5pt' : '9pt'}; font-weight: bold; border-collapse: separate; border-spacing: ${is100x100 ? '0 2px' : '0 5px'};">
                       <tr>
-                        <td style="color: #000; width: ${is100x100 ? '65px' : '62px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">اسم الزبون:</td>
-                        <td style="text-align: right; font-size: ${is100x100 ? '8pt' : '9pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 800;">${order.customerName || order.customer_name || order.bookingEmployeeName || order.employeeName || ''}</td>
+                        <td style="color: #000; width: ${is100x100 ? '68px' : '68px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">اسم الزبون:</td>
+                        <td style="text-align: right; font-size: ${is100x100 ? '9.5pt' : '11pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 800;">${order.customerName || order.customer_name || order.bookingEmployeeName || order.employeeName || ''}</td>
                       </tr>
                       <tr>
-                        <td style="color: #000; width: ${is100x100 ? '65px' : '62px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">هاتف الزبون:</td>
-                        <td style="text-align: right; direction: ltr; font-size: ${is100x100 ? '8pt' : '9pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 900; letter-spacing: 0.3px;">${phone1 || ''}</td>
+                        <td style="color: #000; width: ${is100x100 ? '68px' : '68px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">هاتف الزبون:</td>
+                        <td style="text-align: right; direction: ltr; font-size: ${is100x100 ? '9.5pt' : '11.5pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 900; letter-spacing: 0.3px;">${phone1 || ''}</td>
                       </tr>
                       ${phone2 ? `
                       <tr>
-                        <td style="color: #000; width: ${is100x100 ? '65px' : '62px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">هاتف احتياطي:</td>
-                        <td style="text-align: right; direction: ltr; font-size: ${is100x100 ? '8pt' : '9pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 900; letter-spacing: 0.3px;">${phone2}</td>
+                        <td style="color: #000; width: ${is100x100 ? '68px' : '68px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">هاتف احتياطي:</td>
+                        <td style="text-align: right; direction: ltr; font-size: ${is100x100 ? '9.5pt' : '11pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 900; letter-spacing: 0.3px;">${phone2}</td>
                       </tr>` : ''}
                       ${size === '100x100' ? `
                       <tr>
-                        <td style="color: #000; width: 65px; text-align: right; padding: 1px 0; white-space: nowrap;">العنوان:</td>
-                        <td style="text-align: right; font-size: 7.8pt; padding: 1px 0; font-weight: 800;">${order.governorate || ''} / ${order.region || ''}</td>
+                        <td style="color: #000; width: 68px; text-align: right; padding: 1px 0; white-space: nowrap;">العنوان:</td>
+                        <td style="text-align: right; font-size: 9pt; padding: 1px 0; font-weight: 800;">${order.governorate || ''} / ${order.region || ''}</td>
                       </tr>
                       ` : `
-                      <tr><td style="color: #000; text-align: right;">المحافظة:</td><td style="text-align: right; font-size: 9pt;">${order.governorate || ''}</td></tr>
-                      <tr><td style="color: #000; text-align: right;">المنطقة:</td><td style="text-align: right; font-size: 9pt;">${order.region || ''}</td></tr>
+                      <tr><td style="color: #000; text-align: right; white-space: nowrap;">المحافظة:</td><td style="text-align: right; font-size: 11pt; font-weight: 800;">${order.governorate || ''}</td></tr>
+                      <tr><td style="color: #000; text-align: right; white-space: nowrap;">المنطقة:</td><td style="text-align: right; font-size: 11pt; font-weight: 800;">${order.region || ''}</td></tr>
                       `}
                       <tr>
-                        <td style="color: #000; width: ${is100x100 ? '65px' : '62px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">العدد:</td>
-                        <td style="text-align: right; font-size: ${is100x100 ? '8.5pt' : '9pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 900;">${totalQuantity}</td>
+                        <td style="color: #000; width: ${is100x100 ? '68px' : '68px'}; text-align: right; padding: ${is100x100 ? '1px 0' : '0'}; white-space: nowrap;">العدد:</td>
+                        <td style="text-align: right; font-size: ${is100x100 ? '9.5pt' : '10.5pt'}; padding: ${is100x100 ? '1px 0' : '0'}; font-weight: 900;">${totalQuantity}</td>
                       </tr>
                    </table>
                 </div>
-                <div class="middle-box-right" style="width: ${is100x100 ? '32%' : '35%'}; border-right: 1px solid #000; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: ${is100x100 ? '4px' : '10px'}; box-sizing: border-box;">
+                <div class="middle-box-right" style="width: ${is100x100 ? '30%' : '31%'}; border-right: 1px solid #000; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: ${is100x100 ? '4px' : '10px'}; box-sizing: border-box;">
                    <canvas class="qr-code" data-value="${orderId}" style="width: ${is100x100 ? '52px' : '80px'}; height: ${is100x100 ? '52px' : '80px'};"></canvas>
                    <div style="font-size: ${is100x100 ? '6pt' : '7pt'}; margin-top: ${is100x100 ? '2px' : '10px'}; color: #666; font-weight: bold;">رقم الوصل</div>
                    <div style="font-weight: bold; font-size: ${is100x100 ? '8pt' : '10pt'};">${orderId}</div>
@@ -4057,7 +3856,7 @@ export default function OrdersListPage() {
                 <div style="width: ${is100x100 ? '70px' : '80px'}; flex-shrink: 0; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; font-size: ${is100x100 ? '9pt' : '10pt'}; font-weight: 900; margin-right: -1px;">
                   الملاحظات
                 </div>
-                <div style="flex: 1; min-width: 0; padding: ${is100x100 ? '2px 6px' : '5px 10px'}; font-size: ${is100x100 ? notesFontSize : '9pt'}; line-height: ${is100x100 ? notesLineHeight : '1.2'}; font-weight: bold; display: -webkit-box; -webkit-line-clamp: ${is100x100 ? '3' : '3'}; -webkit-box-orient: vertical; overflow: hidden; text-align: right; word-break: break-word; align-self: center;">
+                <div style="flex: 1; min-width: 0; padding: ${is100x100 ? '2px 6px' : '5px 10px'}; font-size: ${is100x100 ? notesFontSize : '12.5pt'}; line-height: ${is100x100 ? notesLineHeight : '1.3'}; font-weight: 800; display: -webkit-box; -webkit-line-clamp: ${is100x100 ? '3' : '3'}; -webkit-box-orient: vertical; overflow: hidden; text-align: right; word-break: break-word; align-self: center;">
                   ${notesContent}
                 </div>
               </div>
@@ -4084,16 +3883,6 @@ export default function OrdersListPage() {
           `;
     }).join('')}
         <script>
-          // Render Spire QR Codes with high resolution, padding & crisp clarity
-          document.querySelectorAll('.spire-qr-canvas').forEach(canvas => {
-            new QRious({
-              element: canvas,
-              value: canvas.getAttribute('data-value'),
-              size: 260,
-              padding: 12,
-              level: 'M'
-            });
-          });
           // Render Default QR Codes
           document.querySelectorAll('.qr-code').forEach(canvas => {
             new QRious({
@@ -4137,12 +3926,215 @@ export default function OrdersListPage() {
       </body>
       </html>
     `;
+    return printContent;
+  };
+
+  const handlePrintLabels = (size = '100x150', includeDeliveryCost = false, specificOrders?: any[]) => {
+    const ordersToPrint = specificOrders && specificOrders.length > 0
+      ? specificOrders
+      : (selectedOrders.length > 0 ? selectedOrders : filteredOrders);
+
+    if (ordersToPrint.length === 0) {
+      setNotificationModal({ show: true, message: 'لا يوجد طلبات للطباعة' });
+      return;
+    }
+
+    const printContent = buildLabelsHtml(ordersToPrint, size, includeDeliveryCost);
 
     const printWin = window.open('', '_blank');
     if (printWin) {
       printWin.document.write(printContent);
       printWin.document.close();
       printWin.focus();
+    }
+  };
+
+  const openBatchPdfModal = () => {
+    const prods = statsData.batchPdfGroups || [];
+    if (prods.length === 0) {
+      setNotificationModal({ show: true, message: 'لا توجد أصناف في الطلبات المعروضة حالياً لتصديرها.' });
+      return;
+    }
+    const keys = prods.map((p: any, i: number) => p.id || p.name || String(i));
+    const namesMap: Record<string, string> = {};
+    prods.forEach((p: any, i: number) => {
+      const k = p.id || p.name || String(i);
+      namesMap[k] = p.name;
+    });
+    setBatchPdfSelectedKeys(keys);
+    setBatchPdfCustomNames(namesMap);
+    setShowBatchPdfModal(true);
+  };
+
+  const handleRunBatchPdfExport = async () => {
+    const prods = statsData.batchPdfGroups || [];
+    const selectedProds = prods.filter((p: any, i: number) =>
+      batchPdfSelectedKeys.includes(p.id || p.name || String(i))
+    );
+
+    if (selectedProds.length === 0) {
+      setNotificationModal({ show: true, message: 'يرجى تحديد صنف واحد على الأقل لتنزيل ملفات PDF.' });
+      return;
+    }
+
+    const companyLabel = 'الوساطة';
+    const priceLabel = batchPdfConfig.includeDeliveryCost ? 'إجمالي' : 'صافي';
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const totalEstimatedOrders = selectedProds.reduce((s: number, p: any) => s + (p.orderCount || 0), 0);
+    const folderName = `وصولات ${todayStr} - ${companyLabel} ${batchPdfConfig.size} (${selectedProds.length} أصناف - ${totalEstimatedOrders} طلب)`;
+
+    // Must request directory handle immediately inside user click gesture (Chrome/Edge requirement)
+    let openDirHandle: any = null;
+    if (batchPdfConfig.downloadMode === 'folder') {
+      try {
+        openDirHandle = await openDatedSubDirectory(folderName);
+      } catch (dirErr: any) {
+        if (dirErr?.name === 'AbortError') {
+          return; // User cancelled folder picker
+        }
+        console.warn('Directory picker unavailable, falling back to direct downloads:', dirErr);
+      }
+    }
+
+    setBatchPdfProgress({
+      active: true,
+      currentFile: 0,
+      totalFiles: selectedProds.length,
+      currentProductName: '',
+      currentLabel: 0,
+      totalLabels: 0
+    });
+
+    try {
+      const pdfFiles: { fileName: string; blob: Blob }[] = [];
+      const exportedOrderIds = new Set<string>();
+      let totalExportedOrders = 0;
+
+      for (let idx = 0; idx < selectedProds.length; idx++) {
+        const prod: any = selectedProds[idx];
+        const prodKey = prod.id || prod.name || String(idx);
+        const prodDisplayName = (batchPdfCustomNames[prodKey] || prod.name || `منتج-${idx + 1}`).trim();
+        const orderIdSet = new Set(prod.orderIds || []);
+        const prodOrders = filteredOrders.filter((o: any) => orderIdSet.has(o.id) && !exportedOrderIds.has(o.id));
+
+        if (prodOrders.length === 0) continue;
+        prodOrders.forEach((o: any) => exportedOrderIds.add(o.id));
+
+        setBatchPdfProgress({
+          active: true,
+          currentFile: idx + 1,
+          totalFiles: selectedProds.length,
+          currentProductName: prodDisplayName,
+          currentLabel: 0,
+          totalLabels: prodOrders.length
+        });
+
+        const labelPayloads: LabelOrderPayload[] = prodOrders.map((order: any, orderIdx: number) => {
+          const totalQuantity = (order.items || []).reduce((sum: number, item: any) => sum + (Number(item.quantity) || 1), 0);
+          const productNames = (order.items || []).map((item: any) => `${item.productName}(${item.quantity || 1})`).join(' + ');
+          const storeName = getOrderWaybillStoreName(order);
+          let dateObj = new Date();
+          if (order.date) {
+            dateObj = order.date.toDate ? order.date.toDate() : (order.date.seconds ? new Date(order.date.seconds * 1000) : new Date(order.date));
+          }
+          const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}-${(dateObj.getMonth() + 1).toString().padStart(2, '0')}-${dateObj.getFullYear()}`;
+          const formattedTime = dateObj.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+          const orderId = order.orderNumber || String(order.id || '').slice(-10).toUpperCase();
+          const finalReceiptNumber = order.receiptNumber || orderId;
+
+          let phone1 = (order.customerPhone || order.phone || order.phoneNumber || order.customer_phone || '').toString().trim();
+          let phone2 = (order.customerPhone2 || order.phone2 || order.secondaryPhone || order.customer_phone2 || order.altPhone || '').toString().trim();
+          if (phone2 === phone1) phone2 = '';
+          const priceVal = (order.totalAmount || order.price || 0) + (batchPdfConfig.includeDeliveryCost ? (order.deliveryCost || 0) : 0);
+
+          return {
+            index: orderIdx,
+            orderId,
+            finalReceiptNumber,
+            storeName,
+            customerName: order.customerName || order.customer_name || order.bookingEmployeeName || order.employeeName || '',
+            phone1,
+            phone2,
+            governorate: order.governorate || '',
+            region: order.region || '',
+            addressDetails: order.addressDetails || '',
+            priceVal,
+            totalQuantity,
+            productNames,
+            notes: order.notes || '',
+            formattedDate,
+            formattedTime
+          };
+        });
+
+        const pdfFileName = `${prodDisplayName} - ${prodOrders.length} طلب (${prod.quantity || prodOrders.length} قطعة) - ${companyLabel} ${batchPdfConfig.size} (${priceLabel}) - ${todayStr}.pdf`;
+
+        const blob = await generateFastLabelsPdfBlob({
+          orders: labelPayloads,
+          size: batchPdfConfig.size,
+          template: batchPdfConfig.template,
+          onProgress: (current, total) => {
+            setBatchPdfProgress((prev) => ({
+              ...prev,
+              currentLabel: current,
+              totalLabels: total
+            }));
+          }
+        });
+
+        if (openDirHandle) {
+          await writeBlobToDirectory(openDirHandle, pdfFileName, blob);
+        } else if (batchPdfConfig.downloadMode === 'direct' || batchPdfConfig.downloadMode === 'folder') {
+          triggerBlobDownload(blob, pdfFileName);
+          if (idx < selectedProds.length - 1) await new Promise((r) => setTimeout(r, 350));
+        }
+
+        pdfFiles.push({ fileName: pdfFileName, blob });
+        totalExportedOrders += prodOrders.length;
+      }
+
+      if (pdfFiles.length === 0) {
+        setNotificationModal({ show: true, message: 'لم يتم العثور على طلبات مطابقة للأصناف المحددة.' });
+        return;
+      }
+
+      if (batchPdfConfig.downloadMode === 'zip') {
+        const finalZipName = `وصولات ${todayStr} - ${companyLabel} ${batchPdfConfig.size} (${pdfFiles.length} أصناف - ${totalExportedOrders} طلب)`;
+        await downloadPdfsAsZip(pdfFiles, `${finalZipName}.zip`, finalZipName);
+        setShowBatchPdfModal(false);
+        setNotificationModal({
+          show: true,
+          message: `✅ تم تنزيل ملف واحد مضغوط بتاريخ اليوم (${todayStr}) يحتوي على ${pdfFiles.length} ملف PDF مفصّل باسم كل منتج!`
+        });
+      } else if (openDirHandle) {
+        setShowBatchPdfModal(false);
+        setNotificationModal({
+          show: true,
+          message: `✅ تم إنشاء مجلد مفتوح باسم «${folderName}» وحفظ ${pdfFiles.length} ملف PDF بداخله مباشرة بدون أي ضغط!`
+        });
+      } else {
+        setShowBatchPdfModal(false);
+        setNotificationModal({
+          show: true,
+          message: `✅ تم تنزيل ${pdfFiles.length} ملف PDF مفتوحة مباشرة باسم كل منتج وتفاصيله!`
+        });
+      }
+    } catch (err: any) {
+      console.error('Batch PDF export error:', err);
+      setNotificationModal({
+        show: true,
+        message: `⚠️ حدث خطأ أثناء تجهيز ملفات PDF: ${err?.message || 'حاول مجدداً'}`
+      });
+    } finally {
+      setBatchPdfProgress({
+        active: false,
+        currentFile: 0,
+        totalFiles: 0,
+        currentProductName: '',
+        currentLabel: 0,
+        totalLabels: 0
+      });
     }
   };
 
@@ -5102,24 +5094,9 @@ export default function OrdersListPage() {
                 borderRadius: '8px', padding: '0.5rem', boxShadow: '0 8px 16px rgba(0,0,0,0.25)',
                 display: 'flex', flexDirection: 'column', gap: '5px'
               }}>
-                <button
-                  className={styles.controlButton}
-                  style={{ width: '100%', textAlign: 'right', backgroundColor: '#0284c7', color: '#fff', fontWeight: 'bold' }}
-                  onClick={() => { setPrintModalState({ show: true, size: '100x100', template: 'spire' }); setShowPrintDropdown(false); }}
-                >
-                  ⚡ وصل سبير (SPIRE) 100x100
-                </button>
-                <button
-                  className={styles.controlButton}
-                  style={{ width: '100%', textAlign: 'right', backgroundColor: '#0369a1', color: '#fff' }}
-                  onClick={() => { setPrintModalState({ show: true, size: '100x150', template: 'spire' }); setShowPrintDropdown(false); }}
-                >
-                  ⚡ وصل سبير (SPIRE) 100x150
-                </button>
-                <div style={{ height: '1px', backgroundColor: 'var(--border)', margin: '4px 0' }} />
-                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right' }} onClick={() => { setPrintModalState({ show: true, size: '100x150', template: 'default' }); setShowPrintDropdown(false); }}>🖨️ وصل الوساطة 100x150</button>
-                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right', backgroundColor: '#475569' }} onClick={() => { setPrintModalState({ show: true, size: '80x120', template: 'default' }); setShowPrintDropdown(false); }}>🖨️ وصل الوساطة 80x120</button>
-                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right', backgroundColor: '#64748b' }} onClick={() => { setPrintModalState({ show: true, size: '100x100', template: 'default' }); setShowPrintDropdown(false); }}>🖨️ وصل الوساطة 100x100</button>
+                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right' }} onClick={() => { setPrintModalState({ show: true, size: '100x150' }); setShowPrintDropdown(false); }}>🖨️ وصل الوساطة 100x150</button>
+                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right', backgroundColor: '#475569' }} onClick={() => { setPrintModalState({ show: true, size: '80x120' }); setShowPrintDropdown(false); }}>🖨️ وصل الوساطة 80x120</button>
+                <button className={styles.controlButton} style={{ width: '100%', textAlign: 'right', backgroundColor: '#64748b' }} onClick={() => { setPrintModalState({ show: true, size: '100x100' }); setShowPrintDropdown(false); }}>🖨️ وصل الوساطة 100x100</button>
               </div>
             )}
           </div>
@@ -6062,25 +6039,48 @@ export default function OrdersListPage() {
                 <span style={{ color: 'var(--text-main)', fontSize: '0.9rem', fontWeight: 600 }}>
                   💡 <strong>ملاحظة:</strong> اضغط على زر <strong style={{ color: 'var(--primary)' }}>[تصفية وعرض الطلبات 🔍]</strong> أمام أي عنصر لفلترة جدول الطلبات الرئيسي وعرض طلبات هذا العنصر فقط!
                 </span>
-                <button
-                  onClick={exportStatsToExcel}
-                  style={{
-                    backgroundColor: 'var(--primary)',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '0.45rem 0.9rem',
-                    borderRadius: '8px',
-                    fontWeight: 'bold',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                    fontSize: '0.85rem'
-                  }}
-                >
-                  <span>📥</span>
-                  <span>تصدير هذا التبويب (Excel)</span>
-                </button>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={openBatchPdfModal}
+                    style={{
+                      background: 'linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '0.45rem 0.95rem',
+                      borderRadius: '8px',
+                      fontWeight: 'bold',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      fontSize: '0.85rem',
+                      boxShadow: '0 3px 10px rgba(37, 99, 235, 0.3)'
+                    }}
+                  >
+                    <span>📄</span>
+                    <span>سحب الكل PDF (كل منتج بملف)</span>
+                  </button>
+                  <button
+                    onClick={exportStatsToExcel}
+                    style={{
+                      backgroundColor: 'var(--primary)',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '0.45rem 0.9rem',
+                      borderRadius: '8px',
+                      fontWeight: 'bold',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      fontSize: '0.85rem'
+                    }}
+                  >
+                    <span>📥</span>
+                    <span>تصدير هذا التبويب (Excel)</span>
+                  </button>
+                </div>
               </div>
 
               {statsActiveTab === 'kpis' && (
@@ -6713,10 +6713,10 @@ export default function OrdersListPage() {
                 <button
                   className={styles.controlButton}
                   style={{ backgroundColor: '#0284c7', color: '#fff', fontWeight: 'bold', padding: '0.55rem 1rem', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}
-                  onClick={() => handlePrintLabels('100x100', false, 'spire', [selectedOrder])}
-                  title="طباعة وصل استلام نموذج شركة سبير لهذا الطلب"
+                  onClick={() => handlePrintLabels('100x150', false, [selectedOrder])}
+                  title="طباعة وصل استلام لهذا الطلب"
                 >
-                  <span>⚡</span> طباعة وصل سبير (SPIRE)
+                  <span>🖨️</span> طباعة وصل الوساطة
                 </button>
               </div>
               <div className={styles.notesSection}>
@@ -7186,64 +7186,16 @@ export default function OrdersListPage() {
         <div className={styles.modalOverlay} onClick={() => setPrintModalState({ show: false, size: '' })}>
           <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h2>🖨️ خيارات الطباعة {printModalState.template === 'spire' ? '⚡ (نموذج سبير SPIRE)' : ''}</h2>
+              <h2>🖨️ خيارات الطباعة</h2>
               <button
                 className={styles.closeButton}
-                onClick={() => setPrintModalState({ show: false, size: '', template: 'spire' })}
+                onClick={() => setPrintModalState({ show: false, size: '' })}
               >
                 ×
               </button>
             </div>
 
             <div className={styles.modalBody}>
-              {/* Template Switcher */}
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: '8px',
-                marginBottom: '1rem',
-                padding: '5px',
-                backgroundColor: 'var(--background)',
-                border: '1.5px solid var(--border)',
-                borderRadius: '12px'
-              }}>
-                <button
-                  type="button"
-                  onClick={() => setPrintModalState(prev => ({ ...prev, template: 'spire' }))}
-                  style={{
-                    padding: '9px 10px',
-                    borderRadius: '9px',
-                    border: printModalState.template === 'spire' ? '1.5px solid #0284c7' : '1px solid transparent',
-                    background: printModalState.template === 'spire' ? 'rgba(2, 132, 199, 0.14)' : 'transparent',
-                    color: printModalState.template === 'spire' ? '#0284c7' : 'var(--text-muted)',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    fontSize: '0.88rem',
-                    transition: 'all 0.2s'
-                  }}
-                >
-                  ⚡ نموذج سبير (SPIRE)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintModalState(prev => ({ ...prev, template: 'default' }))}
-                  style={{
-                    padding: '9px 10px',
-                    borderRadius: '9px',
-                    border: printModalState.template === 'default' ? '1.5px solid var(--primary)' : '1px solid transparent',
-                    background: printModalState.template === 'default' ? 'rgba(139, 92, 246, 0.14)' : 'transparent',
-                    color: printModalState.template === 'default' ? 'var(--primary)' : 'var(--text-muted)',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    fontSize: '0.88rem',
-                    transition: 'all 0.2s'
-                  }}
-                >
-                  🏷️ نموذج الوساطة الافتراضي
-                </button>
-              </div>
               {/* Store Name Selection for Waybills */}
               <div style={{
                 background: 'var(--background)',
@@ -7342,7 +7294,7 @@ export default function OrdersListPage() {
               <div className={styles.companyList} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                 <button
                   className={styles.companyCard}
-                  onClick={() => { handlePrintLabels(printModalState.size, true, printModalState.template || 'spire'); setPrintModalState({ show: false, size: '', template: 'spire' }); }}
+                  onClick={() => { handlePrintLabels(printModalState.size, true); setPrintModalState({ show: false, size: '' }); }}
                   style={{
                     background: 'rgba(16, 185, 129, 0.12)', border: '1.5px solid #059669',
                     cursor: 'pointer', width: '100%', textAlign: 'center', padding: '0.95rem', borderRadius: '12px',
@@ -7353,7 +7305,7 @@ export default function OrdersListPage() {
                 </button>
                 <button
                   className={styles.companyCard}
-                  onClick={() => { handlePrintLabels(printModalState.size, false, printModalState.template || 'spire'); setPrintModalState({ show: false, size: '', template: 'spire' }); }}
+                  onClick={() => { handlePrintLabels(printModalState.size, false); setPrintModalState({ show: false, size: '' }); }}
                   style={{
                     background: 'rgba(37, 99, 235, 0.1)', border: '1.5px solid #2563eb',
                     cursor: 'pointer', width: '100%', textAlign: 'center', padding: '0.95rem', borderRadius: '12px',
@@ -8088,25 +8040,48 @@ export default function OrdersListPage() {
                 <span style={{ color: 'var(--text-main)', fontSize: '0.9rem', fontWeight: 600 }}>
                   💡 <strong>ملاحظة:</strong> اضغط على زر <strong style={{ color: 'var(--primary)' }}>[تصفية وعرض الطلبات 🔍]</strong> أمام أي عنصر لفلترة جدول الطلبات الرئيسي وعرض طلبات هذا العنصر فقط!
                 </span>
-                <button
-                  onClick={exportStatsToExcel}
-                  style={{
-                    backgroundColor: 'var(--primary)',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '0.45rem 0.9rem',
-                    borderRadius: '8px',
-                    fontWeight: 'bold',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                    fontSize: '0.85rem'
-                  }}
-                >
-                  <span>📥</span>
-                  <span>تصدير هذا التبويب (Excel)</span>
-                </button>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={openBatchPdfModal}
+                    style={{
+                      background: 'linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '0.45rem 0.95rem',
+                      borderRadius: '8px',
+                      fontWeight: 'bold',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      fontSize: '0.85rem',
+                      boxShadow: '0 3px 10px rgba(37, 99, 235, 0.3)'
+                    }}
+                  >
+                    <span>📄</span>
+                    <span>سحب الكل PDF (كل منتج بملف)</span>
+                  </button>
+                  <button
+                    onClick={exportStatsToExcel}
+                    style={{
+                      backgroundColor: 'var(--primary)',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '0.45rem 0.9rem',
+                      borderRadius: '8px',
+                      fontWeight: 'bold',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      fontSize: '0.85rem'
+                    }}
+                  >
+                    <span>📥</span>
+                    <span>تصدير هذا التبويب (Excel)</span>
+                  </button>
+                </div>
               </div>
 
               {statsActiveTab === 'kpis' && (
@@ -8465,6 +8440,369 @@ export default function OrdersListPage() {
                 disabled={!singleReceiveEmployee || isUpdating}
               >
                 {isUpdating ? 'جاري التأكيد...' : 'تأكيد الاستلام ✅'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Per-Product PDF Export Modal */}
+      {showBatchPdfModal && (
+        <div
+          className={styles.modalOverlay}
+          style={{ zIndex: 10050 }}
+          onClick={() => !batchPdfProgress.active && setShowBatchPdfModal(false)}
+        >
+          <div
+            className={styles.modal}
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: '720px', width: '95%', maxHeight: '88vh', display: 'flex', flexDirection: 'column' }}
+          >
+            <div className={styles.modalHeader} style={{ borderBottom: '1px solid var(--border)', paddingBottom: '0.9rem' }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.2rem' }}>📄 سحب الوصولات PDF (كل منتج بملف منفصل)</h2>
+                <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  اختر شركة الشحن وحجم الوصل والمنتجات المطلوبة وسينزل كل منتج بملف PDF مستقل باسمه تلقائياً
+                </span>
+              </div>
+              {!batchPdfProgress.active && (
+                <button className={styles.closeButton} onClick={() => setShowBatchPdfModal(false)}>×</button>
+              )}
+            </div>
+
+            <div className={styles.modalBody} style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '1rem', padding: '1.2rem 1.5rem' }}>
+              {/* 1. Label Size */}
+              <div style={{ background: 'var(--background)', border: '1px solid var(--border)', borderRadius: '12px', padding: '0.95rem' }}>
+                <div style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--text-main)', marginBottom: '0.65rem' }}>
+                  🖨️ 1. اختر حجم الوصل (الوساطة):
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.5rem' }}>
+                  {[
+                    { template: 'default' as const, size: '100x150' as const, label: '🖨️ الوساطة 100x150' },
+                    { template: 'default' as const, size: '80x120' as const, label: '🖨️ الوساطة 80x120' },
+                    { template: 'default' as const, size: '100x100' as const, label: '🖨️ الوساطة 100x100' }
+                  ].map((opt) => {
+                    const isSelected = batchPdfConfig.template === opt.template && batchPdfConfig.size === opt.size;
+                    return (
+                      <button
+                        key={`${opt.template}-${opt.size}`}
+                        type="button"
+                        disabled={batchPdfProgress.active}
+                        onClick={() => setBatchPdfConfig((prev) => ({ ...prev, template: opt.template, size: opt.size }))}
+                        style={{
+                          padding: '0.6rem 0.75rem',
+                          borderRadius: '9px',
+                          border: isSelected ? '2px solid #0ea5e9' : '1px solid var(--border)',
+                          background: isSelected ? 'rgba(14, 165, 233, 0.16)' : 'var(--surface)',
+                          color: isSelected ? '#0284c7' : 'var(--text-main)',
+                          fontWeight: isSelected ? 800 : 600,
+                          fontSize: '0.84rem',
+                          cursor: batchPdfProgress.active ? 'not-allowed' : 'pointer',
+                          textAlign: 'center',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. Store Name & Price Options */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.75rem' }}>
+                <div style={{ background: 'var(--background)', border: '1px solid var(--border)', borderRadius: '12px', padding: '0.9rem' }}>
+                  <div style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-main)', marginBottom: '0.55rem' }}>
+                    🏷️ 2. اسم المتجر على الوصل:
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.45rem', marginBottom: printStoreNameMode === 'custom' ? '0.55rem' : 0 }}>
+                    <button
+                      type="button"
+                      disabled={batchPdfProgress.active}
+                      onClick={() => {
+                        setPrintStoreNameMode('auto');
+                        try { localStorage.setItem('waybill_store_name_mode', 'auto'); } catch (_) {}
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: '0.48rem 0.6rem',
+                        borderRadius: '8px',
+                        border: printStoreNameMode === 'auto' ? '1.5px solid #2563eb' : '1px solid var(--border)',
+                        background: printStoreNameMode === 'auto' ? 'rgba(37, 99, 235, 0.14)' : 'var(--surface)',
+                        color: printStoreNameMode === 'auto' ? '#2563eb' : 'var(--text-main)',
+                        fontWeight: 700,
+                        fontSize: '0.8rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ⚡ تلقائي حسب الصفحة
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchPdfProgress.active}
+                      onClick={() => {
+                        setPrintStoreNameMode('custom');
+                        try { localStorage.setItem('waybill_store_name_mode', 'custom'); } catch (_) {}
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: '0.48rem 0.6rem',
+                        borderRadius: '8px',
+                        border: printStoreNameMode === 'custom' ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                        background: printStoreNameMode === 'custom' ? 'rgba(139, 92, 246, 0.14)' : 'var(--surface)',
+                        color: printStoreNameMode === 'custom' ? 'var(--primary)' : 'var(--text-main)',
+                        fontWeight: 700,
+                        fontSize: '0.8rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ✏️ اسم ثابت مخصص
+                    </button>
+                  </div>
+                  {printStoreNameMode === 'custom' && (
+                    <input
+                      type="text"
+                      className={styles.input}
+                      value={customPrintStoreName}
+                      disabled={batchPdfProgress.active}
+                      onChange={(e) => {
+                        setCustomPrintStoreName(e.target.value);
+                        try { localStorage.setItem('default_waybill_store_name', e.target.value); } catch (_) {}
+                      }}
+                      placeholder="اكتب اسم المتجر..."
+                      style={{ width: '100%', padding: '0.45rem 0.7rem', fontSize: '0.85rem' }}
+                    />
+                  )}
+                </div>
+
+                <div style={{ background: 'var(--background)', border: '1px solid var(--border)', borderRadius: '12px', padding: '0.9rem' }}>
+                  <div style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-main)', marginBottom: '0.55rem' }}>
+                    💰 3. المبلغ على الملصق:
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                    <button
+                      type="button"
+                      disabled={batchPdfProgress.active}
+                      onClick={() => setBatchPdfConfig((prev) => ({ ...prev, includeDeliveryCost: true }))}
+                      style={{
+                        padding: '0.48rem 0.65rem',
+                        borderRadius: '8px',
+                        border: batchPdfConfig.includeDeliveryCost ? '1.5px solid #10b981' : '1px solid var(--border)',
+                        background: batchPdfConfig.includeDeliveryCost ? 'rgba(16, 185, 129, 0.14)' : 'var(--surface)',
+                        color: batchPdfConfig.includeDeliveryCost ? '#059669' : 'var(--text-main)',
+                        fontWeight: 700,
+                        fontSize: '0.8rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      المبلغ الإجمالي (بدون خصم التوصيل)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchPdfProgress.active}
+                      onClick={() => setBatchPdfConfig((prev) => ({ ...prev, includeDeliveryCost: false }))}
+                      style={{
+                        padding: '0.48rem 0.65rem',
+                        borderRadius: '8px',
+                        border: !batchPdfConfig.includeDeliveryCost ? '1.5px solid #3b82f6' : '1px solid var(--border)',
+                        background: !batchPdfConfig.includeDeliveryCost ? 'rgba(59, 130, 246, 0.14)' : 'var(--surface)',
+                        color: !batchPdfConfig.includeDeliveryCost ? '#2563eb' : 'var(--text-main)',
+                        fontWeight: 700,
+                        fontSize: '0.8rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      المبلغ الصافي (مخصوم منه التوصيل)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3.5 Download Mode (Open Folder vs Direct PDFs vs ZIP) */}
+              <div style={{ background: 'var(--background)', border: '1px solid var(--border)', borderRadius: '12px', padding: '0.85rem 0.95rem' }}>
+                <div style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--text-main)', marginBottom: '0.55rem' }}>
+                  📂 4. طريقة التنزيل:
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.45rem' }}>
+                  {[
+                    { id: 'folder' as const, label: '📂 مجلد مفتوح بتاريخ اليوم (بدون ضغط)' },
+                    { id: 'direct' as const, label: '📄 ملفات PDF مفتوحة مباشرة' },
+                    { id: 'zip' as const, label: '🗜️ ملف واحد مضغوط (ZIP)' }
+                  ].map((m) => {
+                    const active = batchPdfConfig.downloadMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={batchPdfProgress.active}
+                        onClick={() => setBatchPdfConfig((prev) => ({ ...prev, downloadMode: m.id }))}
+                        style={{
+                          padding: '0.5rem 0.65rem',
+                          borderRadius: '8px',
+                          border: active ? '1.5px solid #10b981' : '1px solid var(--border)',
+                          background: active ? 'rgba(16, 185, 129, 0.15)' : 'var(--surface)',
+                          color: active ? '#059669' : 'var(--text-main)',
+                          fontWeight: active ? 800 : 600,
+                          fontSize: '0.8rem',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Select Products & Output PDF Names */}
+              <div style={{ background: 'var(--background)', border: '1px solid var(--border)', borderRadius: '12px', padding: '0.95rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <span style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--text-main)' }}>
+                    📦 4. المنتجات المطلوبة ({batchPdfSelectedKeys.length} من {statsData.batchPdfGroups.length} محدد):
+                  </span>
+                  <div style={{ display: 'flex', gap: '0.45rem' }}>
+                    <button
+                      type="button"
+                      disabled={batchPdfProgress.active}
+                      onClick={() => setBatchPdfSelectedKeys(statsData.batchPdfGroups.map((p: any, i: number) => p.id || p.name || String(i)))}
+                      style={{ padding: '0.3rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text-main)', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      تحديد الكل
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchPdfProgress.active}
+                      onClick={() => setBatchPdfSelectedKeys([])}
+                      style={{ padding: '0.3rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text-muted)', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      إلغاء الكل
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '230px', overflowY: 'auto' }}>
+                  {statsData.batchPdfGroups.map((prod: any, idx: number) => {
+                    const key = prod.id || prod.name || String(idx);
+                    const checked = batchPdfSelectedKeys.includes(key);
+                    const customName = batchPdfCustomNames[key] ?? prod.name;
+                    return (
+                      <div
+                        key={key}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.65rem',
+                          padding: '0.55rem 0.75rem',
+                          borderRadius: '9px',
+                          border: checked
+                            ? (prod.isMultiProduct ? '1.5px solid rgba(245, 158, 11, 0.65)' : '1.5px solid rgba(14, 165, 233, 0.5)')
+                            : '1px solid var(--border)',
+                          background: checked
+                            ? (prod.isMultiProduct ? 'rgba(245, 158, 11, 0.1)' : 'rgba(14, 165, 233, 0.08)')
+                            : 'var(--surface)',
+                          flexWrap: 'wrap'
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={batchPdfProgress.active}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setBatchPdfSelectedKeys((prev) => [...prev, key]);
+                            } else {
+                              setBatchPdfSelectedKeys((prev) => prev.filter((k) => k !== key));
+                            }
+                          }}
+                          style={{ width: '17px', height: '17px', cursor: 'pointer', accentColor: '#0ea5e9' }}
+                        />
+                        <input
+                          type="text"
+                          value={customName}
+                          disabled={batchPdfProgress.active || !checked}
+                          onChange={(e) => setBatchPdfCustomNames((prev) => ({ ...prev, [key]: e.target.value }))}
+                          title="اسم ملف PDF لهذا المنتج (يمكنك تعديله)"
+                          style={{
+                            flex: 1,
+                            minWidth: '170px',
+                            padding: '0.35rem 0.6rem',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border)',
+                            background: 'var(--background)',
+                            color: 'var(--text-main)',
+                            fontWeight: 700,
+                            fontSize: '0.88rem',
+                            outline: 'none'
+                          }}
+                        />
+                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#059669', whiteSpace: 'nowrap' }}>
+                          {prod.orderCount} طلب ({prod.quantity} قطعة)
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Live Progress Bar */}
+              {batchPdfProgress.active && (
+                <div style={{ background: 'rgba(14, 165, 233, 0.12)', border: '1.5px solid rgba(14, 165, 233, 0.45)', borderRadius: '10px', padding: '0.85rem 1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem', fontWeight: 800, fontSize: '0.88rem', color: '#0284c7' }}>
+                    <span>⏳ جاري تجهيز ملف ({batchPdfProgress.currentFile} من {batchPdfProgress.totalFiles}): {batchPdfProgress.currentProductName}</span>
+                    <span>
+                      {batchPdfProgress.totalLabels > 0
+                        ? `وصل ${batchPdfProgress.currentLabel} / ${batchPdfProgress.totalLabels}`
+                        : 'جاري التحضير...'}
+                    </span>
+                  </div>
+                  <div style={{ width: '100%', height: '8px', background: 'rgba(14, 165, 233, 0.2)', borderRadius: '999px', overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${batchPdfProgress.totalLabels > 0 ? Math.round((batchPdfProgress.currentLabel / batchPdfProgress.totalLabels) * 100) : 15}%`,
+                        height: '100%',
+                        background: 'linear-gradient(90deg, #0ea5e9, #2563eb)',
+                        transition: 'width 0.2s ease'
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className={styles.modalFooter} style={{ borderTop: '1px solid var(--border)', paddingTop: '0.9rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+              <button
+                type="button"
+                className={styles.cancelButton}
+                disabled={batchPdfProgress.active}
+                onClick={() => setShowBatchPdfModal(false)}
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={batchPdfProgress.active || batchPdfSelectedKeys.length === 0}
+                onClick={handleRunBatchPdfExport}
+                style={{
+                  background: batchPdfProgress.active || batchPdfSelectedKeys.length === 0
+                    ? 'var(--surface-hover)'
+                    : 'linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)',
+                  color: batchPdfProgress.active || batchPdfSelectedKeys.length === 0 ? 'var(--text-muted)' : '#fff',
+                  border: 'none',
+                  padding: '0.68rem 1.35rem',
+                  borderRadius: '10px',
+                  fontWeight: 800,
+                  fontSize: '0.92rem',
+                  cursor: batchPdfProgress.active || batchPdfSelectedKeys.length === 0 ? 'not-allowed' : 'pointer',
+                  boxShadow: batchPdfSelectedKeys.length > 0 && !batchPdfProgress.active ? '0 4px 14px rgba(37, 99, 235, 0.35)' : 'none'
+                }}
+              >
+                {batchPdfProgress.active
+                  ? '⏳ جاري تجهيز ملفات PDF...'
+                  : batchPdfConfig.downloadMode === 'folder'
+                    ? `📂 حفظ كمجلد مفتوح (${batchPdfSelectedKeys.length} ملف PDF)`
+                    : batchPdfConfig.downloadMode === 'direct'
+                      ? `📄 تنزيل ${batchPdfSelectedKeys.length} ملف PDF مباشرة`
+                      : `🗜️ تنزيل ملف مضغوط ZIP (${batchPdfSelectedKeys.length} ملف PDF)`}
               </button>
             </div>
           </div>
