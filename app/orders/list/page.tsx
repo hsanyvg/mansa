@@ -12,7 +12,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { createJenniShipment } from '../../../lib/jenni-api';
 import { createPrimeShipment } from '../../../lib/prime-api';
 import { createAlbarqShipment } from '../../../lib/albarq-api';
-import { generateFastLabelsPdfBlob, downloadPdfsAsZip, openDatedSubDirectory, writeBlobToDirectory, triggerBlobDownload, LabelOrderPayload } from '../../../lib/exportLabelsPdf';
+import { generateFastLabelsPdfBlob, downloadPdfsAsZip, openDatedSubDirectory, writeBlobToDirectory, triggerBlobDownload, openPdfBlobInBrowser, LabelOrderPayload } from '../../../lib/exportLabelsPdf';
 import * as XLSX from 'xlsx';
 
 export default function OrdersListPage() {
@@ -23,6 +23,7 @@ export default function OrdersListPage() {
   const [printStoreNameMode, setPrintStoreNameMode] = useState<'auto' | 'custom'>('auto');
   const [customPrintStoreName, setCustomPrintStoreName] = useState<string>('');
   const [showBatchPdfModal, setShowBatchPdfModal] = useState<boolean>(false);
+  const [readyDirectPdfs, setReadyDirectPdfs] = useState<{ fileName: string; url: string; blob: Blob; opened: boolean }[]>([]);
   const [batchPdfSelectedKeys, setBatchPdfSelectedKeys] = useState<string[]>([]);
   const [batchPdfCustomNames, setBatchPdfCustomNames] = useState<Record<string, string>>({});
   const [batchPdfConfig, setBatchPdfConfig] = useState<{
@@ -3997,6 +3998,32 @@ export default function OrdersListPage() {
       }
     }
 
+    // Pre-open browser tabs synchronously inside the click gesture so HTTPS popup blockers allow opening directly
+    const preOpenedTabs: (Window | null)[] = [];
+    if (batchPdfConfig.downloadMode === 'direct') {
+      // Revoke any previous direct PDF URLs
+      readyDirectPdfs.forEach((f) => {
+        try { URL.revokeObjectURL(f.url); } catch (_) {}
+      });
+      setReadyDirectPdfs([]);
+
+      for (let i = 0; i < selectedProds.length; i++) {
+        try {
+          const w = window.open('', '_blank');
+          if (w && !w.closed) {
+            w.document.open();
+            w.document.write(
+              `<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>جاري تجهيز الوصل...</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font-family:Tahoma,Arial,sans-serif;font-size:18px;}</style></head><body>⏳ جاري تجهيز ملف PDF (${i + 1} من ${selectedProds.length})...</body></html>`
+            );
+            w.document.close();
+          }
+          preOpenedTabs.push(w);
+        } catch (_) {
+          preOpenedTabs.push(null);
+        }
+      }
+    }
+
     setBatchPdfProgress({
       active: true,
       currentFile: 0,
@@ -4008,6 +4035,7 @@ export default function OrdersListPage() {
 
     try {
       const pdfFiles: { fileName: string; blob: Blob }[] = [];
+      const directOpenedList: { fileName: string; url: string; blob: Blob; opened: boolean }[] = [];
       const exportedOrderIds = new Set<string>();
       let totalExportedOrders = 0;
 
@@ -4085,13 +4113,26 @@ export default function OrdersListPage() {
 
         if (openDirHandle) {
           await writeBlobToDirectory(openDirHandle, pdfFileName, blob);
-        } else if (batchPdfConfig.downloadMode === 'direct' || batchPdfConfig.downloadMode === 'folder') {
+        } else if (batchPdfConfig.downloadMode === 'direct') {
+          const preWin = preOpenedTabs[idx] || null;
+          const res = openPdfBlobInBrowser(blob, pdfFileName, preWin);
+          directOpenedList.push({ fileName: pdfFileName, url: res.url, blob, opened: res.opened });
+        } else if (batchPdfConfig.downloadMode === 'folder') {
           triggerBlobDownload(blob, pdfFileName);
           if (idx < selectedProds.length - 1) await new Promise((r) => setTimeout(r, 350));
         }
 
         pdfFiles.push({ fileName: pdfFileName, blob });
         totalExportedOrders += prodOrders.length;
+      }
+
+      // Close any unused pre-opened tabs (e.g. if a selected product had 0 matching orders)
+      if (batchPdfConfig.downloadMode === 'direct') {
+        preOpenedTabs.forEach((w, i) => {
+          if (w && !w.closed && i >= directOpenedList.length) {
+            try { w.close(); } catch (_) {}
+          }
+        });
       }
 
       if (pdfFiles.length === 0) {
@@ -4113,6 +4154,18 @@ export default function OrdersListPage() {
           show: true,
           message: `✅ تم إنشاء مجلد مفتوح باسم «${folderName}» وحفظ ${pdfFiles.length} ملف PDF بداخله مباشرة بدون أي ضغط!`
         });
+      } else if (batchPdfConfig.downloadMode === 'direct') {
+        setShowBatchPdfModal(false);
+        const openedCount = directOpenedList.filter((f) => f.opened).length;
+        const blockedCount = directOpenedList.length - openedCount;
+        if (blockedCount > 0) {
+          setReadyDirectPdfs(directOpenedList);
+        } else {
+          setNotificationModal({
+            show: true,
+            message: `✅ تم فتح ${openedCount} ملف PDF مباشرة في تبويبات المتصفح!`
+          });
+        }
       } else {
         setShowBatchPdfModal(false);
         setNotificationModal({
@@ -8801,8 +8854,103 @@ export default function OrdersListPage() {
                   : batchPdfConfig.downloadMode === 'folder'
                     ? `📂 حفظ كمجلد مفتوح (${batchPdfSelectedKeys.length} ملف PDF)`
                     : batchPdfConfig.downloadMode === 'direct'
-                      ? `📄 تنزيل ${batchPdfSelectedKeys.length} ملف PDF مباشرة`
+                      ? `🌐 فتح ${batchPdfSelectedKeys.length} ملف PDF مباشرة بالمتصفح`
                       : `🗜️ تنزيل ملف مضغوط ZIP (${batchPdfSelectedKeys.length} ملف PDF)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ready Direct PDFs Modal (when browser popup blocker blocks extra tabs on HTTPS) */}
+      {readyDirectPdfs.length > 0 && (
+        <div
+          className={styles.modalOverlay}
+          style={{ zIndex: 10050 }}
+          onClick={() => setReadyDirectPdfs([])}
+        >
+          <div
+            className={styles.modal}
+            style={{ maxWidth: '620px', width: '94%', maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.modalHeader}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.1rem' }}>📄 ملفات PDF جاهزة للفتح بالمتصفح</h2>
+                <p style={{ margin: '0.25rem 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  حظر المتصفح فتح بعض التبويبات التلقائية — اضغط على أي ملف لفتحه فوراً بالمتصفح أو اسمح بالنوافذ المنبثقة (Pop-ups) لهذا الموقع.
+                </p>
+              </div>
+              <button className={styles.closeButton} onClick={() => setReadyDirectPdfs([])}>×</button>
+            </div>
+            <div className={styles.modalBody} style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.55rem', padding: '1rem 1.25rem' }}>
+              {readyDirectPdfs.map((item, i) => (
+                <div
+                  key={i}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.6rem',
+                    padding: '0.65rem 0.85rem',
+                    borderRadius: '10px',
+                    border: item.opened ? '1px solid rgba(16, 185, 129, 0.35)' : '1.5px solid rgba(14, 165, 233, 0.5)',
+                    background: item.opened ? 'rgba(16, 185, 129, 0.07)' : 'rgba(14, 165, 233, 0.08)',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: '180px', fontSize: '0.86rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                    {item.opened ? '✅ ' : '📄 '}{item.fileName}
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.45rem', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = openPdfBlobInBrowser(item.blob, item.fileName);
+                        if (res.opened) {
+                          setReadyDirectPdfs((prev) => prev.map((p, idx) => idx === i ? { ...p, opened: true } : p));
+                        }
+                      }}
+                      style={{
+                        padding: '0.4rem 0.8rem',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)',
+                        color: '#fff',
+                        fontWeight: 700,
+                        fontSize: '0.8rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      👁️ فتح بالمتصفح
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => triggerBlobDownload(item.blob, item.fileName)}
+                      style={{
+                        padding: '0.4rem 0.7rem',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface)',
+                        color: 'var(--text-main)',
+                        fontWeight: 700,
+                        fontSize: '0.8rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ⬇️ تنزيل
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className={styles.modalFooter} style={{ borderTop: '1px solid var(--border)', paddingTop: '0.8rem', display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className={styles.cancelButton}
+                onClick={() => setReadyDirectPdfs([])}
+              >
+                إغلاق
               </button>
             </div>
           </div>

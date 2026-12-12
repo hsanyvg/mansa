@@ -41,6 +41,47 @@ export function triggerBlobDownload(blob: Blob, fileName: string): void {
   }, 1500);
 }
 
+export function openPdfBlobInBrowser(
+  blob: Blob,
+  fileName: string,
+  preOpenedWin?: Window | null
+): { opened: boolean; url: string } {
+  const pdfBlob = blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+  const url = URL.createObjectURL(pdfBlob);
+  const safeTitle = (sanitizeFileName(fileName) || 'labels.pdf')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  let win: Window | null = preOpenedWin && !preOpenedWin.closed ? preOpenedWin : null;
+  if (!win) {
+    try {
+      win = window.open('', '_blank');
+    } catch (_) {
+      win = null;
+    }
+  }
+
+  if (win && !win.closed) {
+    try {
+      win.document.open();
+      win.document.write(
+        `<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${safeTitle}</title><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;overflow:hidden;border:0;background:#1e293b;}</style></head><body><iframe src="${url}" type="application/pdf"></iframe></body></html>`
+      );
+      win.document.close();
+      return { opened: true, url };
+    } catch (_) {
+      try {
+        win.location.href = url;
+        return { opened: true, url };
+      } catch (_) {}
+    }
+  }
+
+  return { opened: false, url };
+}
+
 function drawWrappedRtlText(
   ctx: CanvasRenderingContext2D,
   text: string,
